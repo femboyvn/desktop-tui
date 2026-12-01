@@ -46,15 +46,29 @@ fn identity(meta:&Metadata) -> (u64,u64,i64,i64) { (meta.dev(),meta.ino(),meta.c
 struct Batch<'a> {
     remote:&'a mut dyn Remote, ctl:&'a Control, from:Side, visited:usize, files:u64, skipped:u64, ancestors:Vec<String>,
 }
-pub(super) fn batch(from:Side,names:Vec<OsString>,local:&Path,remote_path:&Path,remote:&mut dyn Remote,ctl:&Control) -> Result<String> {
+pub(super) fn batch(from:Side,names:Vec<OsString>,into:Option<&OsStr>,local:&Path,remote_path:&Path,remote:&mut dyn Remote,ctl:&Control) -> Result<String> {
     ensure!(!names.is_empty() && names.len() <= 1_000, "Select between 1 and 1,000 entries");
     let mut selected = HashSet::new();
     for name in names { validate_name(&name)?; ensure!(selected.insert(name),"Duplicate selected name"); }
-    let mut job = Batch { remote,ctl,from,visited:0,files:0,skipped:0,ancestors:Vec::new() };
-    if let Err(e) = job.directory(open_dir(local)?,remote_path,Some(&selected),0,None) {
-        bail!("{e:#}. Completed {} file(s), skipped {}.",job.files,job.skipped);
+    let mut dir = open_dir(local)?;
+    let mut remote_path = remote_path.to_owned();
+    if let Some(folder) = into {
+        validate_name(folder)?;
+        match from {
+            Side::Remote => dir = open_dir(&pinned(&dir).join(folder)).context("Cannot open the local drop folder")?,
+            Side::Local => {
+                let entries = checked_listing(remote.list(&remote_path,ctl)?)?;
+                ensure!(entries.iter().any(|e| e.name == folder && e.kind == Kind::Directory),"Remote drop folder changed. Refresh the destination");
+                remote_path.push(folder);
+            }
+        }
     }
-    Ok(format!("Copied {} file(s), skipped {}.",job.files,job.skipped))
+    let mut job = Batch { remote,ctl,from,visited:0,files:0,skipped:0,ancestors:Vec::new() };
+    if let Err(e) = job.directory(dir,&remote_path,Some(&selected),0,None) {
+        bail!("{e:#}. Completed {}, skipped {}.",file_count(job.files),job.skipped);
+    }
+    let bytes = ctl.shared.progress.lock().unwrap().bytes;
+    Ok(format!("Copied {}, {}, skipped {}.",file_count(job.files),display_bytes(bytes),job.skipped))
 }
 impl Batch<'_> {
     fn directory(&mut self,dir:File,remote_dir:&Path,selected:Option<&HashSet<OsString>>,depth:usize,id:Option<&String>) -> Result<()> {
@@ -104,9 +118,7 @@ impl Batch<'_> {
             if dest.is_some() && !matches!(self.ctl.ask(&format!("Replace existing file {}?",item.name.to_string_lossy()),PromptKind::Conflict)?,Answer::Replace) {
                 self.skipped += 1; continue;
             }
-            {
-                let mut p = self.ctl.shared.progress.lock().unwrap(); p.file = item.name.to_string_lossy().into_owned(); p.dirty = true;
-            }
+            self.ctl.start_file(self.from,&item,self.files);
             let expected = local_meta.as_ref().map(identity);
             match self.from {
                 Side::Remote => {
@@ -114,7 +126,8 @@ impl Batch<'_> {
                 }
                 Side::Local => self.upload(&local,&remote,expected,existing.get(&item.name))?,
             }
-            let mut p = self.ctl.shared.progress.lock().unwrap(); p.files = self.files; p.dirty = true;
+            let mut p = self.ctl.shared.progress.lock().unwrap();
+            if let Some(file) = &mut p.current { file.completed = self.files; p.dirty = true; }
         }
         self.ancestors.truncate(ancestor_count);
         Ok(())

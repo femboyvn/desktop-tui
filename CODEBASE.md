@@ -336,8 +336,11 @@ modal, with fatal configuration/Terminal errors and optional-feature warnings.
 ## File Transfer
 
 The native File Transfer window owns a worker for the local/remote panes, saved
-sites, and a single copy batch. The worker in `src/runtime/transfer.rs` sends
-listing and prompt events and coalesces progress. Network access and child
+sites, and a single copy batch. F5 and cross-pane drops share the copy command.
+A drop on a directory row supplies its name as a child of the destination pane.
+The worker in `src/runtime/transfer.rs` sends
+listing and prompt events, coalesces per-file byte progress for the UI, and
+tracks the total bytes copied in each batch. Network access and child
 reaping run outside UI callbacks. After the UI exits, main drains transfer
 workers. Workspace snapshots hold only the window identity and layout.
 
@@ -345,6 +348,9 @@ FTP uses SuppaFTP with passive binary transfers. Modern SSH runs the SFTP wire
 protocol on system OpenSSH pipes. Legacy SSH uses a private multiplexed system
 SSH connection, shell metadata commands, and one `scp -O` per regular file.
 SSH askpass sends prompts over a socket in a private temporary directory.
+The connect form passes an optional password to the initial SSH handshake.
+The broker uses it once for a password challenge from the destination SSH
+process. Jump-host challenges and passphrases go through the prompt dialog.
 Each destination file is staged before publication. Downloads reuse the local
 File Browser's checked replacement logic. Saved sites are an independent,
 atomically updated JSON file under the project configuration directory.

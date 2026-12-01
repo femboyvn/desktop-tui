@@ -52,14 +52,20 @@ pub(crate) enum Kind { File, Directory, Other }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Item { pub name: OsString, pub kind: Kind, pub size: Option<u64> }
 
-pub(crate) enum Command { Connect(Site), Disconnect, List(Side, PathBuf), Copy { from: Side, names: Vec<OsString> }, SaveSites(Vec<Site>) }
+// Credentials belong to a single connection attempt. Only Site is persisted.
+pub(crate) struct Login { pub site:Site, pub password:Option<Zeroizing<String>> }
+
+pub(crate) enum Command {
+    Connect(Login), Disconnect, List(Side, PathBuf), SaveSites(Vec<Site>),
+    Copy { from: Side, names: Vec<OsString>, into: Option<OsString> },
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PromptKind { Secret, Text, Conflict }
 pub(crate) enum Answer { Text(Zeroizing<String>), Replace, Skip, Cancel }
 pub(crate) enum Event {
     Listing(Side, PathBuf, Vec<Item>), Connected(String), Disconnected, Sites(Vec<Site>),
     Status(String), Busy(bool), Prompt { id:u64, message:String, kind:PromptKind },
-    Progress { file:String, files:u64, bytes:u64 }, Done(String), Error(String),
+    Progress(FileProgress), Done(String), Error(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -90,8 +96,31 @@ fn open_source(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+#[derive(Clone)]
+pub(crate) struct FileProgress {
+    pub from:Side, pub file:String, pub completed:u64, pub transferred:u64, pub size:Option<u64>,
+}
+
+// Retain one snapshot between UI polls, irrespective of the number of data chunks.
 #[derive(Default)]
-struct Progress { file:String, files:u64, bytes:u64, dirty:bool }
+struct Progress { current:Option<FileProgress>, bytes:u64, dirty:bool }
+
+pub(crate) fn file_count(count:u64) -> String {
+    let unit = if count == 1 { "file" } else { "files" };
+    format!("{count} {unit}")
+}
+
+pub(crate) fn display_bytes(bytes:u64) -> String {
+    if bytes < 1024 { return format!("{bytes} B"); }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = "KiB";
+    for next in ["MiB","GiB","TiB","PiB","EiB"] {
+        if value < 1024.0 { break; }
+        value /= 1024.0;
+        unit = next;
+    }
+    format!("{value:.1} {unit}")
+}
 #[derive(Default)]
 struct Interaction { id:u64, waiting:bool, answer:Option<Answer> }
 struct Shared {
@@ -116,9 +145,18 @@ impl Control {
         Ok(())
     }
     fn emit(&self, event:Event) { let _ = self.events.send(event); }
+    fn start_file(&self,from:Side,item:&Item,completed:u64) {
+        let mut p = self.shared.progress.lock().unwrap();
+        p.current = Some(FileProgress { from,file:item.name.to_string_lossy().into_owned(),completed,transferred:0,size:item.size });
+        p.dirty = true;
+    }
     fn progress(&self, bytes:u64) {
         let mut p = self.shared.progress.lock().unwrap();
-        p.bytes = p.bytes.saturating_add(bytes); p.dirty = true;
+        p.bytes = p.bytes.saturating_add(bytes);
+        if let Some(file) = &mut p.current {
+            file.transferred = file.transferred.saturating_add(bytes);
+            p.dirty = true;
+        }
     }
     fn ask(&self, message:&str, kind:PromptKind) -> Result<Answer> {
         ensure!(self.cleanup_until.is_none(),"Cleanup requires a new login");
@@ -179,10 +217,10 @@ impl Worker {
                 sites::save(&self.site_path,&self.sites,&sites)?;
                 self.sites = sites; ctl.emit(Event::Sites(self.sites.clone())); Ok(())
             }
-            Command::Connect(site) => {
+            Command::Connect(Login { site,password }) => {
                 site.validate()?; ctl.check()?;
                 let (mut remote,path) = match site.protocol {
-                    Protocol::Ftp => ftp::connect(&site,ctl)?, _ => ssh::connect(&site,ctl)?,
+                    Protocol::Ftp => ftp::connect(&site,ctl)?, _ => ssh::connect(&site,password,ctl)?,
                 };
                 ensure!(path.is_absolute(), "Server returned a relative start folder");
                 let items = copy::checked_listing(remote.list(&path,ctl)?)?;
@@ -192,11 +230,11 @@ impl Worker {
                 ctl.emit(Event::Connected(format!("{} — {}", site.host,site.protocol.label())));
                 ctl.emit(Event::Listing(Side::Remote,path,items)); Ok(())
             }
-            Command::Copy { from,names } => {
+            Command::Copy { from,names,into } => {
                 let remote = self.remote.as_mut().context("Connect to a site first")?;
                 ensure!(!self.local_path.as_os_str().is_empty(), "Choose a local folder first");
                 ctl.emit(Event::Status("Checking selection…".into()));
-                let result = copy::batch(from,names,&self.local_path,&self.remote_path,remote.as_mut(),ctl);
+                let result = copy::batch(from,names,into.as_deref(),&self.local_path,&self.remote_path,remote.as_mut(),ctl);
                 let (side,path) = match from { Side::Remote => (Side::Local,self.local_path.clone()), Side::Local => (Side::Remote,self.remote_path.clone()) };
                 // Do not open another connection or prompt when the user has canceled.
                 if ctl.check().is_err() {
@@ -288,12 +326,16 @@ impl TransferService {
                 self.ctl.shared.progress.lock().unwrap().dirty = false;
                 return Some(Event::Busy(self.outstanding != 0));
             }
+            if matches!(event,Event::Done(_) | Event::Error(_)) {
+                // A final result takes precedence over the last unpainted data chunk.
+                self.ctl.shared.progress.lock().unwrap().dirty = false;
+            }
             return Some(event);
         }
         let mut p = self.ctl.shared.progress.lock().unwrap();
         if !p.dirty { return None; }
         p.dirty = false;
-        Some(Event::Progress { file:p.file.clone(),files:p.files,bytes:p.bytes })
+        p.current.clone().map(Event::Progress)
     }
     pub fn answer(&self, id:u64, answer:Answer) {
         let mut pending = self.ctl.shared.prompt.lock().unwrap();

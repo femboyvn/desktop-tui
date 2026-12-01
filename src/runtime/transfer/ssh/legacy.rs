@@ -74,12 +74,12 @@ fn scp_operand(host: &str, path: &Path) -> Result<OsString> {
     Ok(OsString::from_vec(bytes))
 }
 
-pub(super) fn connect(endpoint: Endpoint, driver: Driver, start: &Path, ctl: &Control) -> Result<(Box<dyn Remote>, PathBuf)> {
+pub(super) fn connect(endpoint: Endpoint, driver: Driver, start: &Path, password: Option<Zeroizing<String>>, ctl: &Control) -> Result<(Box<dyn Remote>, PathBuf)> {
     let socket = driver.broker.directory().join("session");
     let mut command = endpoint.command(false, &driver, Some(&socket))?;
     command.args(["-M", "-N", "--", &endpoint.host]);
     let mut master = Group::spawn(command)?;
-    driver.wait_for_master(ctl, &mut master, &socket)?;
+    driver.wait_for_master(ctl, &mut master, &socket, password)?;
     let legacy = Legacy { endpoint, driver, socket, _master: master };
     let path = if start.is_relative() { Path::new(".").join(start) } else { start.to_owned() };
     let result = legacy.metadata(r#"CDPATH= cd -P "$1" && printf '%s\000' "$PWD""#, &[path.as_os_str()], 4097, ctl)?;

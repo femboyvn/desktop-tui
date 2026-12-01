@@ -20,8 +20,8 @@ pub(super) fn round_trip(remote:&mut dyn Remote, root:&Path, ctl:&Control) -> Re
     let file = "binary $[1].bin";
     fs::create_dir_all(local.path().join(tree).join("empty"))?;
     fs::write(local.path().join(tree).join(file),[0,4,255,13,10])?;
-    copy::batch(Side::Local,vec![tree.into()],local.path(),root,remote,ctl)?;
-    copy::batch(Side::Remote,vec![tree.into()],target.path(),root,remote,ctl)?;
+    copy::batch(Side::Local,vec![tree.into()],None,local.path(),root,remote,ctl)?;
+    copy::batch(Side::Remote,vec![tree.into()],None,target.path(),root,remote,ctl)?;
     assert_eq!(fs::read(target.path().join(tree).join(file))?,[0,4,255,13,10]);
     assert!(target.path().join(tree).join("empty").is_dir());
     Ok(())
@@ -39,11 +39,33 @@ fn ssh_endpoint_round_trip() {
         let root = tempfile::tempdir().unwrap();
         let ctl = Control::for_test();
         let site = Site { protocol,host:host.into(),remote_folder:root.path().to_owned(),..Site::default() };
-        let (mut remote,path) = ssh::connect(&site,&ctl).unwrap();
+        let (mut remote,path) = ssh::connect(&site,None,&ctl).unwrap();
         round_trip(remote.as_mut(),&path,&ctl).unwrap_or_else(|e|panic!("{protocol:?}: {e:#}"));
     }
 }
 
+#[test]
+fn drop_copies_into_child_folders_and_rejects_stale_destinations() {
+    let local = tempfile::tempdir().unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    let ctl = Control::for_test();
+    for (side,source,dest) in [(Side::Local,local.path(),remote.path()),(Side::Remote,remote.path(),local.path())] {
+        fs::create_dir(dest.join("inbox")).unwrap();
+        fs::write(source.join("data"),[0,255,7]).unwrap();
+        let copy_to = |folder:&str| copy::batch(side,vec!["data".into()],Some(OsStr::new(folder)),local.path(),remote.path(),&mut LocalFixture,&ctl);
+        copy_to("inbox").unwrap();
+        assert_eq!(fs::read(dest.join("inbox/data")).unwrap(),[0,255,7]);
+        assert!(!dest.join("data").exists());
+        fs::rename(dest.join("inbox"),dest.join("moved")).unwrap();
+        assert!(copy_to("inbox").is_err());
+        let other = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(other.path(),dest.join("inbox")).unwrap();
+        assert!(copy_to("inbox").is_err());
+        assert!(!other.path().join("data").exists());
+        assert!(copy_to("../moved").is_err());
+        fs::remove_file(source.join("data")).unwrap();
+    }
+}
 #[test]
 fn merges_respect_conflict_answer_and_skip_symlinks() {
     let dir = tempfile::tempdir().unwrap();
@@ -57,7 +79,7 @@ fn merges_respect_conflict_answer_and_skip_symlinks() {
         let (send,rx) = mpsc::channel();
         let ctl = Control::new(send);
         std::thread::scope(|scope| {
-            let job = scope.spawn(||copy::batch(Side::Local,vec!["folder".into()],&local,&remote,&mut LocalFixture,&ctl));
+            let job = scope.spawn(||copy::batch(Side::Local,vec!["folder".into()],None,&local,&remote,&mut LocalFixture,&ctl));
             assert!(matches!(rx.recv_timeout(Duration::from_secs(3)).unwrap(),Event::Prompt {kind:PromptKind::Conflict,..}));
             ctl.shared.prompt.lock().unwrap().answer = Some(answer); ctl.shared.wake.notify_all();
             assert!(job.join().unwrap().is_ok());
@@ -73,7 +95,7 @@ fn cancellation_while_waiting_preserves_the_destination() {
     fs::write(remote.join("data"),"old").unwrap(); fs::write(dir.path().join("data"),"new").unwrap();
     let (send,rx) = mpsc::channel(); let ctl = Control::new(send);
     std::thread::scope(|scope| {
-        let copy = scope.spawn(|| copy::batch(Side::Local,vec!["data".into()],dir.path(),&remote,&mut LocalFixture,&ctl));
+        let copy = scope.spawn(|| copy::batch(Side::Local,vec!["data".into()],None,dir.path(),&remote,&mut LocalFixture,&ctl));
         assert!(matches!(rx.recv_timeout(Duration::from_secs(3)).unwrap(),Event::Prompt{..}));
         ctl.cancel(); assert!(copy.join().unwrap().unwrap_err().to_string().contains("canceled"));
     });

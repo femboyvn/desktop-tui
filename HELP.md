@@ -243,7 +243,11 @@ or leave the fields empty to browse your current local folder and remote login f
 Choose FTP (unencrypted), Modern OpenSSH (SFTP), or Legacy SCP. FTP sends the
 username, password, and data in clear text. A blank FTP username uses anonymous
 login. SSH uses your system configuration. Leave the SSH username and port empty
-to use the values configured for the host. Respond to login or trust prompts in the window.
+to use the values configured for the host. For SFTP or SCP, enter the optional
+SSH password in Quick Connect or below the saved-site list. It is masked and
+used once. Saved sites contain connection settings only. Leave the field blank
+for key authentication or a login prompt. Answer host-key confirmations,
+key passphrases, and verification-code prompts separately in the window.
 
 Tab switches between Local and Remote. Arrows and the mouse select entries.
 Enter or double-click opens a folder, Backspace goes up, and Space marks files
@@ -251,6 +255,17 @@ or folders. F5 copies marked entries, or the focused entry, into the opposite
 pane. Upload and Download follow the active pane, including in a narrow window.
 Folders merge. Choose Replace, Skip, or Cancel for a same-name file. Unrelated
 files stay in place and recognizable links and special files are skipped.
+
+With both panes visible, hold the left mouse button on a file or folder and
+drag it across. The footer shows the destination. Release over a folder to
+copy into it. The pane header, background, and regular file rows target the
+open directory.
+Dragging a marked entry copies the marked group. Dragging an unmarked entry
+copies that entry alone. Escape cancels the gesture before you release.
+
+During a copy, the footer shows the filename and how many files have finished.
+The bar and percentage track the current file. If its size is unknown, the byte
+count still updates.
 
 F8 cancels a copy. F2 disconnects. Closing the window cancels current work.
 A hidden or locked window keeps copying until it needs an answer. Return to

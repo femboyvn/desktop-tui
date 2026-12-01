@@ -1,15 +1,21 @@
-use super::{Answer, PromptKind, Protocol, Site};
+use super::{Answer, Login, PromptKind, Protocol, Site};
 use crate::ui::locking::SecretInput;
 use appcui::prelude::*;
 use zeroize::Zeroizing;
 
 const PROTOCOLS: [Protocol;3] = [Protocol::Sftp, Protocol::Scp, Protocol::Ftp];
 
-#[ModalWindow(response = Site, events = ButtonEvents+WindowEvents)]
+fn form_login(site: Site, input: Option<&mut SecretInput>) -> Login {
+    let password = input.filter(|field| site.protocol != Protocol::Ftp && !field.value.is_empty())
+        .map(|field| std::mem::take(&mut field.value));
+    Login { site,password }
+}
+
+#[ModalWindow(response = Login, events = ButtonEvents+WindowEvents+ComboBoxEvents)]
 struct SiteEditor {
     named: bool, name: Handle<TextField>, host: Handle<TextField>, port: Handle<TextField>,
     username: Handle<TextField>, protocol: Handle<ComboBox>, local: Handle<TextField>, remote: Handle<TextField>,
-    submit: Handle<Button>, status: Handle<Label>,
+    password: Handle<SecretInput>, submit: Handle<Button>, status: Handle<Label>,
 }
 impl SiteEditor {
     fn new(site: &Site, named: bool) -> Self {
@@ -17,7 +23,7 @@ impl SiteEditor {
         let mut dialog = Self {
             base: ModalWindow::new(title,layout!("a:c,w:92%,h:95%"),window::Flags::Sizeable),
             named, name: Handle::None, host: Handle::None, port: Handle::None, username: Handle::None,
-            protocol: Handle::None, local: Handle::None, remote: Handle::None, submit: Handle::None,status: Handle::None,
+            protocol: Handle::None, local: Handle::None, remote: Handle::None, password:Handle::None, submit: Handle::None,status: Handle::None,
         };
         dialog.set_size_bounds(1,1,82,15);
         let row = i32::from(named);
@@ -30,9 +36,16 @@ impl SiteEditor {
         dialog.protocol = dialog.add(protocols);
         dialog.port = dialog.field("Port", &site.port.map(|p| p.to_string()).unwrap_or_default(),row+2);
         dialog.username = dialog.field("Username",&site.username,row+3);
-        dialog.local = dialog.field("Local folder",&site.local_folder.to_string_lossy(),row+4);
-        dialog.remote = dialog.field("Remote folder",&site.remote_folder.to_string_lossy(),row+5);
-        dialog.status = dialog.add(Label::new("Blank port uses the protocol default. FTP sends credentials and files in clear text.",layout!("l:1,r:1,t:7,b:1")));
+        if !named {
+            dialog.add(Label::new("SSH password",Layout::absolute(1,4,13,1)));
+            dialog.password = dialog.add(SecretInput::new(layout!("l:15,r:1,t:4,h:1")));
+            dialog.update_password();
+        }
+        dialog.local = dialog.field("Local folder",&site.local_folder.to_string_lossy(),5);
+        dialog.remote = dialog.field("Remote folder",&site.remote_folder.to_string_lossy(),6);
+        let hint = if named { "Saved sites store connection settings only. FTP sends credentials in clear text." }
+            else { "Blank port uses the default. SSH password is optional. FTP sends credentials in clear text." };
+        dialog.status = dialog.add(Label::new(hint,layout!("l:1,r:1,t:7,b:1")));
         dialog.submit = dialog.add(Button::with_type(if named { "&Apply" } else { "&Connect" },layout!("l:1,b:0,w:11"),button::Type::Flat));
         dialog.add(Button::with_type("Cancel",layout!("r:1,b:0,w:10"),button::Type::Flat));
         dialog.base.request_focus_for_control(if named { dialog.name } else { dialog.host });
@@ -43,6 +56,17 @@ impl SiteEditor {
         self.add(TextField::new(value,LayoutBuilder::new().left_anchor(15).top_anchor(row).right_anchor(1).height(1).build(),textfield::Flags::None))
     }
     fn text(&self, handle: Handle<TextField>) -> &str { self.control(handle).map(TextField::text).unwrap_or("") }
+    fn protocol(&self) -> Protocol {
+        PROTOCOLS[self.control(self.protocol).and_then(ComboBox::index).unwrap_or(0) as usize]
+    }
+    fn update_password(&mut self) {
+        let enabled = self.protocol() != Protocol::Ftp;
+        let handle = self.password;
+        if let Some(input) = self.control_mut(handle) {
+            if !enabled { input.clear(); }
+            input.set_enabled(enabled);
+        }
+    }
     fn draft(&self) -> anyhow::Result<Site> {
         let name = self.text(self.name).trim().to_owned();
         anyhow::ensure!(!self.named || !name.is_empty(),"Enter a site name.");
@@ -52,15 +76,18 @@ impl SiteEditor {
                 .ok_or_else(|| anyhow::anyhow!("Enter a port from 1 through 65535, or leave it blank."))?;
             Some(n)
         };
-        let index = self.control(self.protocol).and_then(ComboBox::index).unwrap_or(0) as usize;
-        let site = Site { name, protocol: PROTOCOLS[index], port, host: self.text(self.host).trim().into(),
+        let site = Site { name, protocol: self.protocol(), port, host: self.text(self.host).trim().into(),
             username: self.text(self.username).trim().into(), local_folder: self.text(self.local).into(), remote_folder: self.text(self.remote).into() };
         site.validate()?;
         Ok(site)
     }
     fn submit(&mut self) {
         match self.draft() {
-            Ok(site) => self.exit_with(site),
+            Ok(site) => {
+                let handle = self.password;
+                let login = form_login(site,self.control_mut(handle));
+                self.exit_with(login);
+            }
             Err(error) => { let handle = self.status; if let Some(status) = self.control_mut(handle) { status.set_caption(&error.to_string()); } }
         }
     }
@@ -72,23 +99,30 @@ impl ButtonEvents for SiteEditor {
     }
 }
 impl WindowEvents for SiteEditor { fn on_accept(&mut self) { self.submit(); } }
+impl ComboBoxEvents for SiteEditor {
+    fn on_selection_changed(&mut self, _:Handle<ComboBox>) -> EventProcessStatus {
+        self.update_password(); EventProcessStatus::Processed
+    }
+}
 
-enum SiteChoice { Connect(Site), Save(Vec<Site>) }
+enum SiteChoice { Connect(Login), Save(Vec<Site>) }
 #[derive(Clone,Copy)]
 enum SiteButton { New, Edit, Delete, Save, Cancel, Connect, Quick }
 
-#[ModalWindow(response = SiteChoice, events = ButtonEvents+WindowEvents)]
+#[ModalWindow(response = SiteChoice, events = ButtonEvents+WindowEvents+ListBoxEvents)]
 struct SiteList {
-    sites: Vec<Site>, managing: bool, list: Handle<ListBox>, actions: Vec<(Handle<Button>,SiteButton)>,
+    sites: Vec<Site>, managing: bool, list: Handle<ListBox>, password: Handle<SecretInput>, actions: Vec<(Handle<Button>,SiteButton)>,
 }
 impl SiteList {
     fn new(sites: &[Site], managing: bool) -> Self {
         let mut dialog = Self {
             base: ModalWindow::new(if managing { "File Transfer — Saved sites" } else { "File Transfer — Connect" },
                 layout!("a:c,w:90%,h:65%"),window::Flags::Sizeable),
-            sites: sites.to_vec(), managing, list: Handle::None, actions: Vec::new(),
+            sites: sites.to_vec(), managing, list: Handle::None, password:Handle::None, actions: Vec::new(),
         };
-        let mut list = ListBox::new(layout!("l:1,r:1,t:0,b:4"),listbox::Flags::ScrollBars);
+        // The focused list paints its horizontal scrollbar one row below its bounds.
+        let layout = if managing { layout!("l:1,r:1,t:0,b:4") } else { layout!("l:1,r:1,t:0,b:6") };
+        let mut list = ListBox::new(layout,listbox::Flags::ScrollBars);
         list.set_empty_message("No saved sites");
         dialog.list = dialog.add(list);
         if managing {
@@ -97,6 +131,9 @@ impl SiteList {
             dialog.button(SiteButton::Delete,"&Delete",layout!("l:19,b:2,w:10"));
             dialog.button(SiteButton::Save,"&Save",layout!("l:1,b:0,w:10"));
         } else {
+            dialog.add(Label::new("SSH password",layout!("l:1,b:4,w:13,h:1")));
+            dialog.password = dialog.add(SecretInput::new(layout!("l:15,r:1,b:4,h:1")));
+            dialog.update_password(0);
             dialog.button(SiteButton::Quick,"&Quick connect",layout!("l:1,b:2,w:17"));
             dialog.button(SiteButton::Connect,"&Connect",layout!("l:1,b:0,w:11"));
         }
@@ -127,6 +164,11 @@ impl SiteList {
     fn activate(&mut self) {
         self.act(if self.managing { SiteButton::Edit } else { SiteButton::Connect });
     }
+    fn update_password(&mut self, index:usize) {
+        let enabled = self.sites.get(index).is_some_and(|site| site.protocol != Protocol::Ftp);
+        let handle = self.password;
+        if let Some(input) = self.control_mut(handle) { input.clear(); input.set_enabled(enabled); }
+    }
     fn act(&mut self, action: SiteButton) {
         let index = self.control(self.list).map(ListBox::index).unwrap_or(usize::MAX);
         match action {
@@ -134,7 +176,7 @@ impl SiteList {
                 let creating = matches!(action,SiteButton::New);
                 let original = if creating { Site::default() }
                     else if let Some(site) = self.sites.get(index) { site.clone() } else { return; };
-                if let Some(site) = SiteEditor::new(&original,true).show() {
+                if let Some(Login { site,.. }) = SiteEditor::new(&original,true).show() {
                     if self.sites.iter().enumerate().any(|(i,s)| (creating || i != index) && s.name == site.name) {
                         appcui::dialogs::error("Site name in use","Choose a different name for this site.");
                         return;
@@ -154,8 +196,14 @@ impl SiteList {
                 let sites = std::mem::take(&mut self.sites);
                 self.exit_with(SiteChoice::Save(sites));
             }
-            SiteButton::Connect => { if let Some(site) = self.sites.get(index).cloned() { self.exit_with(SiteChoice::Connect(site)); } }
-            SiteButton::Quick => { if let Some(site) = SiteEditor::new(&Site::default(),false).show() { self.exit_with(SiteChoice::Connect(site)); } }
+            SiteButton::Connect => {
+                if let Some(site) = self.sites.get(index).cloned() {
+                    let handle = self.password;
+                    let login = form_login(site,self.control_mut(handle));
+                    self.exit_with(SiteChoice::Connect(login));
+                }
+            }
+            SiteButton::Quick => { if let Some(login) = SiteEditor::new(&Site::default(),false).show() { self.exit_with(SiteChoice::Connect(login)); } }
             SiteButton::Cancel => self.exit(),
         }
     }
@@ -167,13 +215,18 @@ impl ButtonEvents for SiteList {
     }
 }
 impl WindowEvents for SiteList { fn on_accept(&mut self) { self.activate(); } }
+impl ListBoxEvents for SiteList {
+    fn on_current_item_changed(&mut self, _:Handle<ListBox>, index:usize) -> EventProcessStatus {
+        self.update_password(index); EventProcessStatus::Processed
+    }
+}
 
 pub(super) fn manage(sites: &[Site]) -> Option<Vec<Site>> {
     match SiteList::new(sites,true).show()? { SiteChoice::Save(sites) => Some(sites), _ => None }
 }
-pub(super) fn connect(sites: &[Site]) -> Option<Site> {
+pub(super) fn connect(sites: &[Site]) -> Option<Login> {
     if sites.is_empty() { return SiteEditor::new(&Site::default(),false).show(); }
-    match SiteList::new(sites,false).show()? { SiteChoice::Connect(site) => Some(site), _ => None }
+    match SiteList::new(sites,false).show()? { SiteChoice::Connect(login) => Some(login), _ => None }
 }
 
 #[ModalWindow(response = bool, events = ButtonEvents)]
@@ -250,6 +303,24 @@ mod tests {
     use crate::test_support::UI_LOCK;
 
     #[test]
+    fn connection_forms_collect_a_session_password_and_clear_it_on_site_change() {
+        let _lock = UI_LOCK.lock().unwrap();
+        let app = App::debug(80,24,"Key.TypeText('localhost')\nKey.Pressed(Tab,4)\nKey.TypeText('form-only')\nKey.Pressed(Enter)").build().unwrap();
+        let login = connect(&[]).unwrap();
+        assert_eq!(login.site.host,"localhost");
+        assert_eq!(login.password.as_deref().map(String::as_str),Some("form-only"));
+        assert!(!serde_json::to_string(&login.site).unwrap().contains("form-only"));
+        app.run();
+
+        let sites = [Site { host:"first".into(),..Site::default() },Site { host:"second".into(),..Site::default() }];
+        let app = App::debug(80,24,"Key.Pressed(Tab)\nKey.TypeText('first-only')\nKey.Pressed(Shift+Tab)\nKey.Pressed(Down)\nKey.Pressed(Enter)").build().unwrap();
+        let login = connect(&sites).unwrap();
+        assert_eq!(login.site.host,"second");
+        assert!(login.password.is_none());
+        app.run();
+    }
+
+    #[test]
     fn editor_validates_fields_and_returns_profile_without_login_secrets() {
         let _lock = UI_LOCK.lock().unwrap();
         let app = App::debug(80,24,"").build().unwrap();
@@ -265,7 +336,17 @@ mod tests {
         assert_eq!(draft.name,"Lab"); assert_eq!(draft.protocol,Protocol::Scp); assert_eq!(draft.port,Some(2222));
         assert_eq!(draft.remote_folder,std::path::Path::new("/remote folder"));
         assert_eq!(draft.local_folder,std::path::Path::new("/tmp/work folder"));
+        assert!(editor.password.is_none());
         drop(editor);
+        let mut quick = SiteEditor::new(&draft,false);
+        let password = quick.password;
+        quick.control_mut(password).unwrap().value.push_str("fixture");
+        let protocol = quick.protocol;
+        quick.control_mut(protocol).unwrap().set_index(2);
+        ComboBoxEvents::on_selection_changed(&mut quick,protocol);
+        let field = quick.control(password).unwrap();
+        assert!(field.value.is_empty());
+        assert!(!field.is_enabled());
         app.run();
     }
     #[test]
@@ -294,7 +375,8 @@ mod tests {
         let sites = [Site { name:"First".into(),host:"first.example".into(),..Site::default() },
             Site { name:"Second".into(),host:"second.example".into(),..Site::default() }];
         let app = App::debug(80,24,"Key.Pressed(Down)\nKey.Pressed(Enter)").build().unwrap();
-        assert_eq!(connect(&sites),Some(sites[1].clone())); app.run();
+        let login = connect(&sites).unwrap();
+        assert_eq!(login.site,sites[1]); assert!(login.password.is_none()); app.run();
         let app = App::debug(80,24,"Key.Pressed(Escape)").build().unwrap();
         assert!(manage(&sites).is_none()); app.run();
         for (kind,script,expected) in [

@@ -33,7 +33,7 @@ impl OnPaint for SecretInput {
         let width = surface.size().width;
         let count = (self.value.chars().count() as u32).min(width.saturating_sub(2));
         surface.fill_horizontal_line_with_size(1, 0, count, Character::with_attributes('*', attr));
-        if self.has_focus() {
+        if self.has_focus() && width > 0 {
             surface.set_cursor((count + 1).min(width - 1) as i32, 0);
         }
     }

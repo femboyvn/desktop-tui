@@ -31,7 +31,7 @@ struct Modern {
     driver: Driver,
 }
 
-pub(super) fn connect(endpoint: Endpoint, driver: Driver, path: &Path, ctl: &Control) -> Result<(Box<dyn Remote>, PathBuf)> {
+pub(super) fn connect(endpoint: Endpoint, driver: Driver, path: &Path, password: Option<Zeroizing<String>>, ctl: &Control) -> Result<(Box<dyn Remote>, PathBuf)> {
     let mut command = endpoint.command(false, &driver, None)?;
     command.args(["-o", "ControlMaster=no", "-s", "--", &endpoint.host, "sftp"])
         .stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -41,7 +41,7 @@ pub(super) fn connect(endpoint: Endpoint, driver: Driver, path: &Path, ctl: &Con
         (tokio::process::ChildStdin::from_std(child.child.stdin.take().context("Missing SSH input")?)?,
          bounded_packets(tokio::process::ChildStdout::from_std(child.child.stdout.take().context("Missing SSH output")?)?))
     };
-    let sftp = driver.run(ctl, &mut child, Sftp::new(stdin, stdout, SftpOptions::new()).err_into())?;
+    let sftp = driver.monitor(ctl, &mut child, password, |_| Ok(false), Sftp::new(stdin, stdout, SftpOptions::new()).err_into())?;
     let path = driver.run(ctl, &mut child, sftp.fs().canonicalize(path).err_into())?;
     ensure!(path.is_absolute(), "SFTP server returned a relative home folder");
     Ok((Box::new(Modern { sftp, child, driver }), path))

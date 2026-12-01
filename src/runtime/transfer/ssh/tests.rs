@@ -75,7 +75,7 @@ fn legacy_scp_round_trip() {
     let remote = workspace.path().join("remote ' dir");
     fs::create_dir(&remote).unwrap();
     let ctl = Control::for_test();
-    let (connection, resolved) = legacy::connect(fixture(local.path(), None), Driver::new().unwrap(), &remote, &ctl).unwrap();
+    let (connection, resolved) = legacy::connect(fixture(local.path(), None), Driver::new().unwrap(), &remote, None, &ctl).unwrap();
     assert_eq!(resolved, remote);
     round_trip(connection, &remote, local.path(), &ctl);
 }
@@ -87,7 +87,7 @@ fn sftp_subsystem_round_trip() {
     let local = tempfile::tempdir().unwrap();
     let server = PathBuf::from(std::env::var_os("DESKTOP_TUI_TEST_SFTP_SERVER").unwrap());
     let ctl = Control::for_test();
-    let (connection, resolved) = modern::connect(fixture(local.path(), Some(&server)), Driver::new().unwrap(), workspace.path(), &ctl).unwrap();
+    let (connection, resolved) = modern::connect(fixture(local.path(), Some(&server)), Driver::new().unwrap(), workspace.path(), None, &ctl).unwrap();
     assert_eq!(resolved, workspace.path());
     round_trip(connection, &resolved, local.path(), &ctl);
 }
@@ -134,7 +134,7 @@ fn cancel_stalled_subsystem_reaps_connection() {
         cancel.cancel();
         pid
     });
-    let error = modern::connect(endpoint, Driver::new().unwrap(), Path::new("."), &ctl).err().unwrap();
+    let error = modern::connect(endpoint, Driver::new().unwrap(), Path::new("."), None, &ctl).err().unwrap();
     assert!(format!("{error:#}").contains("canceled"));
     let pid = watcher.join().unwrap();
     assert!(!Path::new(&format!("/proc/{pid}")).exists());

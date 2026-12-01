@@ -463,11 +463,20 @@ connection, **Modern OpenSSH (SFTP)** for an SSH account with SFTP access, or
 **Legacy SCP** for a server with a POSIX shell and the original SCP program.
 The SSH modes use your installed OpenSSH client, including SSH aliases, identity
 files, agent keys, jump hosts, known hosts, and interactive login prompts.
+For password login, enter the optional **SSH password** in Quick Connect or
+after selecting a saved site. The masked field applies to this connection
+attempt only. Leave it blank to use a key or answer OpenSSH’s prompt.
 
 Browse local files on the left and remote files on the right. **Tab** changes
 panes, **Enter** opens a directory, **Backspace** goes up, and **Space** marks
 entries. **F5** uploads from the local pane or downloads from the remote pane
-into the opposite folder. Folders merge, including empty folders. At a same-name
+into the opposite folder. With both panes visible, you can also drag a file or
+folder across. Drop on a folder to copy into it, or on the pane background to
+copy into the open directory. Drag a marked entry to copy the marked group.
+The footer shows the current filename and the number
+of files copied. A progress bar shows the percentage and bytes transferred for
+the current file. If the server omits the file size, the byte count still updates.
+Folders merge, including empty folders. At a same-name
 file, choose Replace, Skip, or Cancel. **F8** cancels the batch. Completed files
 remain available. **Ctrl+R** refreshes the active listing and **F1** shows the
 full status. Narrow windows show the active pane.

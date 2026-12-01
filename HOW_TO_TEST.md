@@ -403,6 +403,17 @@ SFTP disabled. Configure a test identity and known hosts, then run
 The test uses fresh temporary directories for its binary file and folder tree.
 
 In a real terminal at 80×24, launch Application > Utility > File Transfer.
+Connect to a password-authenticated SFTP fixture using the masked SSH password
+field. Upload a binary file, download it into a second folder, and compare the
+bytes. Repeat with a wrong password and check that the retry prompt accepts a
+correction. Verify switching saved sites clears the field.
+Drag a marked entry onto an opposite-pane folder and verify the marked group
+arrives there. Drag an unmarked file back to blank space in the other pane and
+compare its contents. Press Escape during a drag and confirm that releasing
+starts no transfer. In a single-pane window use F5 to copy.
+During a throttled multi-file copy, watch the percentage and byte counts advance,
+reset for the next file, and give way to the final status after completion or cancellation.
+Repeat in a narrow window and with a server that omits the file size.
 Create and reopen a saved site, test both copy directions, and compare binary
 file contents. Include a folder with an empty subdirectory, spaces and quotes,
 a same-name file, and unrelated destination files. Exercise Replace, Skip,

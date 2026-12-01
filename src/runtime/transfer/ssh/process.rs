@@ -6,6 +6,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 use tokio::runtime::{Builder, Runtime};
+use zeroize::Zeroizing;
 
 use super::{Broker, Control};
 
@@ -98,11 +99,11 @@ impl Driver {
     }
 
     pub fn run<T>(&self, ctl: &Control, group: &mut Group, future: impl Future<Output = Result<T>>) -> Result<T> {
-        self.monitor(ctl, group, |_| Ok(false), future)
+        self.monitor(ctl, group, None, |_| Ok(false), future)
     }
 
     // Progress reports and time spent answering a dialog each restart the inactivity timer.
-    pub fn monitor<T>(&self, ctl: &Control, group: &mut Group, mut progress: impl FnMut(u32) -> Result<bool>,
+    pub fn monitor<T>(&self, ctl: &Control, group: &mut Group, mut password: Option<Zeroizing<String>>, mut progress: impl FnMut(u32) -> Result<bool>,
                       future: impl Future<Output = Result<T>>) -> Result<T> {
         self.runtime.block_on(async {
             tokio::pin!(future);
@@ -110,7 +111,8 @@ impl Driver {
             loop {
                 ctl.check()?;
                 group.drain()?;
-                if self.broker.service(ctl)? || progress(group.child.id())? { last = Instant::now(); }
+                let pid = group.child.id();
+                if self.broker.service(ctl, pid, &mut password)? || progress(pid)? { last = Instant::now(); }
                 ensure!(last.elapsed() < STALL, "SSH operation timed out");
                 tokio::select! {
                     result = &mut future => {
@@ -125,7 +127,7 @@ impl Driver {
 
     pub fn wait(&self, ctl: &Control, group: &mut Group, progress: impl FnMut(u32) -> Result<bool>) -> Result<()> {
         let pid = group.child.id();
-        self.monitor(ctl, group, progress, async {
+        self.monitor(ctl, group, None, progress, async {
             while !exited(pid)? { tokio::time::sleep(POLL).await; }
             Ok(())
         })?;
@@ -135,9 +137,9 @@ impl Driver {
         Ok(())
     }
 
-    pub fn wait_for_master(&self, ctl: &Control, master: &mut Group, socket: &std::path::Path) -> Result<()> {
+    pub fn wait_for_master(&self, ctl: &Control, master: &mut Group, socket: &std::path::Path, password: Option<Zeroizing<String>>) -> Result<()> {
         let pid = master.child.id();
-        self.run(ctl, master, async {
+        self.monitor(ctl, master, password, |_| Ok(false), async {
             while !socket.exists() {
                 if exited(pid)? { bail!("SSH connection failed before authentication completed"); }
                 tokio::time::sleep(POLL).await;

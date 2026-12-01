@@ -1,7 +1,7 @@
 mod dialogs;
 mod panes;
 
-use crate::runtime::transfer::{Answer, Command, Event, Item, Kind, PromptKind, Protocol, Side, Site, TransferService};
+use crate::runtime::transfer::{Answer, Command, Event, Item, Kind, Login, PromptKind, Protocol, Side, Site, TransferService};
 use appcui::prelude::*;
 use panes::{Action, Panes};
 use std::time::Duration;
@@ -29,7 +29,7 @@ impl TransferWindow {
     }
     pub(crate) fn suspend(&mut self) {
         let handle = self.panes;
-        if let Some(panes) = self.control_mut(handle) { panes.take_action(); }
+        if let Some(panes) = self.control_mut(handle) { panes.suspend(); }
     }
     pub(crate) fn is_closing(&self) -> bool { self.closing }
     fn stop(&mut self) { self.closing = true; self.prompt = None; self.service.shutdown(); }
@@ -39,7 +39,7 @@ impl TransferWindow {
         let connecting = matches!(&cmd,Command::Connect(_));
         let disconnecting = matches!(&cmd,Command::Disconnect);
         let status = match &cmd {
-            Command::Connect(site) => format!("Connecting to {}…",site.host),
+            Command::Connect(login) => format!("Connecting to {}…",login.site.host),
             Command::Disconnect => "Disconnecting…".into(),
             Command::SaveSites(_) => "Saving sites…".into(),
             Command::List(_,path) => format!("Opening {}…",path.display()),
@@ -94,15 +94,17 @@ impl TransferWindow {
             Event::Error(message) => {
                 if let Some(panes) = self.control_mut(handle) { panes.notice(message,true); }
             }
-            Event::Progress { file,files,bytes } => {
-                if let Some(panes) = self.control_mut(handle) { panes.notice(format!("{files} files · {bytes} B · {file}"),false); }
+            Event::Progress(progress) => {
+                if !self.canceling && self.prompt.is_none() && let Some(panes) = self.control_mut(handle) {
+                    panes.show_progress(progress);
+                }
             }
         }
     }
     fn action(&mut self, action: Action) {
         match action {
             Action::Submit(cmd) => self.submit(cmd),
-            Action::Connect => { if let Some(site) = dialogs::connect(&self.sites) { self.submit(Command::Connect(site)); } }
+            Action::Connect => { if let Some(login) = dialogs::connect(&self.sites) { self.submit(Command::Connect(login)); } }
             Action::Sites => {
                 if let Some(sites) = dialogs::manage(&self.sites) && sites != self.sites { self.submit(Command::SaveSites(sites)); }
             }
@@ -112,7 +114,7 @@ impl TransferWindow {
                 if let Some(panes) = self.control_mut(handle) { panes.notice("Canceling…".into(),false); }
             }
             Action::Details => {
-                if let Some(message) = self.control(self.panes).map(|panes| panes.status.clone()) { dialogs::show_status(&message); }
+                if let Some(message) = self.control(self.panes).map(Panes::details) { dialogs::show_status(&message); }
             }
         }
     }
@@ -152,6 +154,36 @@ mod tests {
     use super::*;
     use crate::test_support::{TestDir, UI_LOCK};
     use std::sync::{Arc, atomic::{AtomicUsize,Ordering}};
+
+    #[test]
+    fn active_copy_draws_live_byte_progress_in_the_footer() {
+        let _lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        let app = App::debug(80,24,"").timers_count(4).build().unwrap();
+        let service = TransferService::at(dir.path().join("sites.json"),dir.path().into()).unwrap();
+        let mut window = TransferWindow::with_service(service).unwrap();
+        window.event(Event::Progress(crate::runtime::transfer::FileProgress {
+            from:Side::Remote,file:"movie.bin".into(),completed:2,transferred:8192,size:Some(16384),
+        }));
+        let handle = window.panes;
+        let pane = window.control_mut(handle).unwrap();
+        let size = Size::new(76,18);
+        pane.on_resize(Size::default(),size);
+        let mut surface = Surface::new(76,18);
+        pane.on_paint(&mut surface,&Theme::default());
+        let meter:String = (0..76).map(|x|surface.char(x,16).unwrap().code).collect();
+        assert!(meter.contains("Download  50%  8.0 KiB / 16.0 KiB"),"copy meter: {meter}");
+        assert!(meter.contains("[#") && meter.contains("-]"));
+        let detail:String = (0..76).map(|x|surface.char(x,17).unwrap().code).collect();
+        assert!(detail.contains("2 files copied · movie.bin"));
+        window.event(Event::Done("Copied 3 files.".into()));
+        let pane = window.control(handle).unwrap();
+        pane.on_paint(&mut surface,&Theme::default());
+        assert_eq!(pane.details(),"Copied 3 files.");
+        let row:String = (0..76).map(|x|surface.char(x,16).unwrap().code).collect();
+        assert!(row.contains("Tab pane"));
+        app.run();
+    }
 
     #[Desktop(events = DesktopEvents, overwrite = OnResize)]
     struct PromptProbe { path: std::path::PathBuf, window: Handle<TransferWindow>, observed: Arc<AtomicUsize> }

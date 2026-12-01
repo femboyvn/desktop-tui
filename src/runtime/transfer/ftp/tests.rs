@@ -368,10 +368,52 @@ fn recursive_download_skips_mlsd_alias_to_an_ancestor_and_copies_its_sibling() {
     let local = TestDir::new();
     let ctl = Control::for_test();
     let (mut client, cwd) = connect(&site, &ctl).unwrap();
-    let result = super::super::copy::batch(Side::Remote, vec!["folder".into()], local.path(), &cwd, client.as_mut(), &ctl).unwrap();
-    assert_eq!(result, "Copied 1 file(s), skipped 1.");
+    let result = super::super::copy::batch(Side::Remote, vec!["folder".into()], None, local.path(), &cwd, client.as_mut(), &ctl).unwrap();
+    assert_eq!(result, "Copied 1 file, 4 B, skipped 1.");
     let folder = local.path().join("folder");
     assert!(!folder.join("alias").exists());
     assert_eq!(std::fs::read(folder.join("keep")).unwrap(), b"kept");
+    server.join().unwrap();
+}
+
+#[test]
+fn progress_reports_the_second_file_while_it_is_still_downloading() {
+    let (resume,paused) = mpsc::channel();
+    let (site,server) = endpoint(move |s| {
+        for _ in 0..2 {
+            s.command("CWD /incoming","250 Ready");
+            s.send("MLSD",b"type=file;size=3; a\r\ntype=file;size=4; b\r\n","226 Listed");
+        }
+        s.send("RETR /incoming/a",b"one","226 Sent");
+        let mut data = s.data("RETR /incoming/b","150 Sending");
+        data.write_all(b"ha").unwrap();
+        paused.recv_timeout(Duration::from_secs(5)).unwrap();
+        data.write_all(b"lf").unwrap(); drop(data);
+        s.reply("226 Sent");
+    });
+    let dir = TestDir::new();
+    let mut service = TransferService::at(dir.path().join("sites.json"),dir.path().to_owned()).unwrap();
+    let wait_for = |service:&mut TransferService, predicate:fn(&Event)->bool| {
+        let deadline = Instant::now()+Duration::from_secs(5);
+        loop {
+            if let Some(event) = service.poll() {
+                if let Event::Error(message) = &event { panic!("{message}"); }
+                if predicate(&event) { return event; }
+            }
+            assert!(Instant::now()<deadline,"Timed out waiting for transfer event");
+            thread::sleep(Duration::from_millis(2));
+        }
+    };
+    wait_for(&mut service,|e|matches!(e,Event::Busy(false)));
+    service.submit(Command::Connect(Login { site,password:None })).unwrap();
+    wait_for(&mut service,|e|matches!(e,Event::Busy(false)));
+    service.submit(Command::Copy {from:Side::Remote,names:vec!["a".into(),"b".into()],into:None}).unwrap();
+    let event = wait_for(&mut service,|e|matches!(e,Event::Progress(p) if p.file=="b" && p.transferred>0));
+    let Event::Progress(progress) = event else { unreachable!() };
+    assert_eq!((progress.from,progress.completed,progress.transferred,progress.size),(Side::Remote,1,2,Some(4)));
+    resume.send(()).unwrap();
+    let result = wait_for(&mut service,|e|matches!(e,Event::Done(_)));
+    assert!(matches!(result,Event::Done(s) if s == "Copied 2 files, 7 B, skipped 0."));
+    assert_eq!(std::fs::read(dir.path().join("b")).unwrap(),b"half");
     server.join().unwrap();
 }

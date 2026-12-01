@@ -11,6 +11,7 @@ use askpass::Broker;
 use process::{Driver, Group};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use zeroize::Zeroizing;
 
 const MAX_ENTRIES: usize = 10_000;
 
@@ -49,7 +50,7 @@ impl Endpoint {
     }
 }
 
-pub(super) fn connect(site: &Site, ctl: &Control) -> Result<(Box<dyn Remote>, PathBuf)> {
+pub(super) fn connect(site: &Site, password: Option<Zeroizing<String>>, ctl: &Control) -> Result<(Box<dyn Remote>, PathBuf)> {
     site.validate()?;
     let endpoint = Endpoint {
         host: site.host.clone(), username: site.username.clone(), port: site.port,
@@ -58,8 +59,8 @@ pub(super) fn connect(site: &Site, ctl: &Control) -> Result<(Box<dyn Remote>, Pa
     let driver = Driver::new()?;
     let start = if site.remote_folder.as_os_str().is_empty() { Path::new(".") } else { &site.remote_folder };
     match site.protocol {
-        Protocol::Sftp => modern::connect(endpoint, driver, start, ctl),
-        Protocol::Scp => legacy::connect(endpoint, driver, start, ctl),
+        Protocol::Sftp => modern::connect(endpoint, driver, start, password, ctl),
+        Protocol::Scp => legacy::connect(endpoint, driver, start, password, ctl),
         Protocol::Ftp => bail!("Expected an SSH site"),
     }
 }
