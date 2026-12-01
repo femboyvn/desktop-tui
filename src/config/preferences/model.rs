@@ -54,6 +54,8 @@ pub struct Preferences {
     pub terminal: TerminalPalette,
     #[serde(default, skip_serializing_if = "super::AsciiBackground::is_empty")]
     pub ascii_background: super::AsciiBackground,
+    #[serde(default)]
+    pub desk_cat_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_lock: Option<LockCredential>,
     #[serde(default)]
@@ -65,6 +67,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             ascii_background: super::AsciiBackground::default(),
+            desk_cat_enabled: false,
             terminal_lock: None,
             panel: PanelPreferences::default(),
             workflow: crate::config::workflow::WorkflowPreferences::default(),

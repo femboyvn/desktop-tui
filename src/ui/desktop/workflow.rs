@@ -5,7 +5,7 @@ use crate::ui::desktop::launchers::{LauncherManager, DiagnosticsDialog};
 enum PaletteAction {
     Launch(AppId), Focus(WindowTarget), Hide(WindowTarget), Close(WindowTarget),
     NewTerminal, Preference, Help, Shortcut, Launchers, Diagnostics, Activity, Terminal(TerminalAction),
-    Workspace(u8), Move(WindowTarget,u8), Restore,
+    Workspace(u8), Move(WindowTarget,u8), Restore, TossYarn,
 }
 
 impl MyDesktop {
@@ -79,6 +79,9 @@ impl MyDesktop {
             if let Some(target) = origin { push(format!("Move current window to workspace {}",workspace+1),PaletteAction::Move(target,workspace)); }
         }
         push("Restore saved workspace".into(),PaletteAction::Restore);
+        if self.preferences.desk_cat_enabled {
+            push("Toss yarn for Desk Cat".into(), PaletteAction::TossYarn);
+        }
         for app in catalog::applications(&self.shortcuts) {
             if let AppId::External(index) = app.id && !self.launcher_enabled[index] { continue; }
             push(format!("Launch: {} ({})",app.name,app.category),PaletteAction::Launch(app.id));
@@ -113,6 +116,7 @@ impl MyDesktop {
                     PaletteAction::Workspace(workspace) => self.switch_workspace(workspace),
                     PaletteAction::Move(target,workspace) => self.move_to_workspace(target,workspace),
                     PaletteAction::Restore => self.offer_restore(),
+                    PaletteAction::TossYarn => { self.toss_yarn(None); }
                     PaletteAction::Launch(id) => self.launch_application(id),
                     PaletteAction::Focus(target) => self.focus_window(target),
                     PaletteAction::Hide(target) => self.hide_window(target),

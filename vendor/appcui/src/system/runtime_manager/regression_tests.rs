@@ -225,3 +225,48 @@ fn clipped_control_mouse_coordinates_follow_its_origin() {
     assert!(events.iter().any(|event| matches!(event, MouseEvent::OverAt(data) if data.x == 6 && data.y == 1)));
     assert!(events.iter().any(|event| matches!(event, MouseEvent::DoubleClick(data) if data.x == 4 && data.y == 1)));
 }
+
+#[test]
+fn wallpaper_press_precedes_focus_and_excludes_windows_bars_modals_and_menu_dismissal() {
+    #[Desktop(events = DesktopEvents, internal = true)]
+    struct WallpaperDesktop { presses: Vec<MouseEventData> }
+    impl DesktopEvents for WallpaperDesktop {
+        fn on_wallpaper_pressed(&mut self, event: MouseEventData) -> EventProcessStatus {
+            self.presses.push(event);
+            EventProcessStatus::Processed
+        }
+    }
+    let desktop = WallpaperDesktop { base: Desktop::new(), presses: Vec::new() };
+    let mut app = App::debug(80,24,"Paint.Enable(false)").app_bar().command_bar().desktop(desktop).build().unwrap();
+    let mut window = window!("Terminal,x:1,y:2,w:30,h:8");
+    let probe = window.add(InputProbe::new());
+    app.add_window(window);
+    let runtime = RuntimeManager::get();
+    runtime.recompute_layouts();
+    let desktop = runtime.desktop_handle.cast::<WallpaperDesktop>();
+    let click = |runtime: &mut RuntimeManager, x, y| {
+        runtime.process_mousebuttondown_event(MouseButtonDownEvent { x, y, button: MouseButton::Left, modifier: Some(KeyModifier::None) });
+        runtime.process_mousebuttonup_event(MouseButtonUpEvent { x, y, button: MouseButton::Left, modifier: Some(KeyModifier::None) });
+    };
+    click(runtime, 3, 4);
+    assert!(runtime.get_control(probe).unwrap().mouse.iter().any(|event| matches!(event, MouseEvent::Pressed(_))));
+    runtime.key_modifier = KeyModifier::Alt;
+    click(runtime, 60, 20);
+    runtime.process_mouse_dblclick_event(MouseDoubleClickEvent { x:60, y:20, button:MouseButton::Left, modifier:Some(KeyModifier::None) });
+    runtime.process_keypressed_event(KeyPressedEvent { key: Key::None, character: 'x' });
+    assert_eq!(runtime.get_control(probe).unwrap().keys, [(Key::None, 'x')]);
+    click(runtime, 40, 0);
+    click(runtime, 40, 23);
+    let menu = runtime.add_menu(Menu::new());
+    runtime.show_menu(menu, Handle::None, 2, 2, 0, None);
+    click(runtime, 64, 21);
+    assert!(runtime.opened_menu_handle.is_none());
+    let modal = runtime.add_window(ModalWindow::<()>::new("Dialog",layout!("a:c,w:30,h:10"),window::Flags::None));
+    runtime.modal_windows.push(modal.cast());
+    runtime.recompute_layouts();
+    click(runtime, 64, 21);
+    runtime.modal_windows.clear();
+    let presses = &runtime.get_control(desktop).unwrap().presses;
+    assert_eq!(presses.as_slice(), &[MouseEventData { x:60, y:20, button:MouseButton::Left, modifier:KeyModifier::None }; 2]);
+    app.run();
+}

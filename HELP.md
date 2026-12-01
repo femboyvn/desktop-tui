@@ -519,6 +519,16 @@ tabs expand to four-column stops. Both input and expanded text must fit
 within 16 KiB. Use printable ASCII, without ANSI escapes or Unicode art.
 Raster images are supported by Image Viewer, not as ASCII backgrounds.
 
+## Desk Cat
+
+Open Desktop > Preference > Background, check Show Desk Cat, and Save.
+The setting starts off. Left-click exposed wallpaper to place the yarn (@)
+without changing terminal focus. For a keyboard toss, open the command
+palette and choose Toss yarn for Desk Cat. A new toss redirects the chase.
+After one swat the cat naps in the box with its ears showing. Toss again
+to wake it. The same cat follows you across all four workspaces and pauses
+during Terminal Lock. Clear Show Desk Cat and Save to reveal the wallpaper.
+
 ## Status panel
 
 Preference > Panel controls the top-right clock, date, Wi-Fi/network,

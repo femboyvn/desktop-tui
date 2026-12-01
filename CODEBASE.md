@@ -384,6 +384,12 @@ settings. Desktop `OnPaint` centers the saved text using the palette's desktop
 text/background colors and clips it to the surface. Rendering does no I/O;
 source files are not needed after saving. Color presets preserve the draft art.
 
+`MyDesktop` owns one session-wide animation in
+[desk_cat.rs](src/ui/desktop/desk_cat.rs). When `desk_cat_enabled` is set,
+the 100 ms desktop timer advances it at most once every 300 ms. Desktop paint
+draws the sprites over the wallpaper before AppCUI draws child windows.
+The command palette and the exposed-wallpaper press hook share one toss action.
+
 ASCII Paint owns a bounded `Document` (1–200 columns by 1–80 rows), with
 row-major printable ASCII cells and explicit foreground/background RGB values.
 Its original blank cell supplies erase/Clear colors. History retains 64 actions,

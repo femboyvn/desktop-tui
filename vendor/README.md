@@ -60,6 +60,12 @@ Modified packaged sources:
   ignore input, preserving existing controls; Terminal Lock excludes desktop
   shortcut handling at the application layer.
 
+- `DesktopEvents::on_wallpaper_pressed` in `src/ui/desktop/events.rs` lets a
+  desktop consume a wallpaper press before focus changes. The runtime checks
+  the hit control and excludes bars, modals and menu-dismissal clicks. An
+  ignored press continues through ordinary mouse routing. The second press
+  of a double-click follows the same rule.
+
 - `Window::has_input_focus` in `src/ui/window/window.rs` and
   `src/system/runtime_manager.rs` includes menu and modal ownership. The File
   Browser uses it before presenting asynchronous results or focus requests.
