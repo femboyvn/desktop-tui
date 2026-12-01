@@ -33,6 +33,7 @@ pub struct PreferencesDialog {
     background_status: Handle<Label>,
     background_browse: Handle<Button>,
     background_clear: Handle<Button>,
+    desk_cat: Handle<CheckBox>,
     background_worker: Option<LatestWorker<PathBuf, Result<AsciiBackground, String>>>,
     workflow: crate::config::workflow::WorkflowPreferences,
 }
@@ -67,6 +68,7 @@ impl PreferencesDialog {
             background_status: Handle::None,
             background_browse: Handle::None,
             background_clear: Handle::None,
+            desk_cat: Handle::None,
             background_worker: None,
             workflow: preferences.workflow.clone(),
         };
@@ -242,6 +244,7 @@ impl PreferencesDialog {
         tabs.add(4, Label::new("Choose a plain ASCII .txt or .asc file (up to 16 KiB).", layout!("l:1,t:0,r:1,h:1")));
         dialog.background_browse = tabs.add(4, button!("'&Browse...',l:1,t:1,w:14,type:Flat"));
         dialog.background_clear = tabs.add(4, button!("'Cl&ear art',l:17,t:1,w:14,type:Flat"));
+        dialog.desk_cat = tabs.add(4, CheckBox::new("Show Des&k Cat", layout!("l:33,t:1,r:1,h:1"), preferences.desk_cat_enabled));
         dialog.background_status = tabs.add(4, Label::new("", layout!("l:1,t:2,r:1,h:1")));
         dialog.background_preview = tabs.add(4, TextArea::new(
             dialog.background.text(), layout!("l:1,t:3,r:1,b:2"), textarea::Flags::ReadOnly | textarea::Flags::ScrollBars,
@@ -289,6 +292,7 @@ impl PreferencesDialog {
             Ok(mut preferences) => {
                 preferences.panel = self.panel_draft();
                 preferences.ascii_background = self.background.clone();
+                preferences.desk_cat_enabled = self.control(self.desk_cat).unwrap().is_checked();
                 preferences.workflow = self.workflow.clone();
                 let action = self.password_change();
                 let result = match &mut self.security {
@@ -638,6 +642,29 @@ mod tests {
         app.run();
         assert_eq!(saved.ascii_background.text(), "replacement art");
         assert_eq!(Preferences::load(&path), (saved, None));
+    }
+
+    #[test]
+    fn desk_cat_checkbox_saves_cancels_and_reloads_at_80x24() {
+        let _ui_lock = crate::test_support::UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        let path = dir.path().join("preferences.toml");
+        // Start with settings written before Desk Cat existed.
+        let mut old = toml::Value::try_from(Preferences::default()).unwrap();
+        old.as_table_mut().unwrap().remove("desk_cat_enabled");
+        std::fs::write(&path, toml::to_string(&old).unwrap()).unwrap();
+        for (finish, expected) in [("Alt+S", true), ("Escape", true), ("Alt+S", false)] {
+            let (active, warning) = Preferences::load(&path);
+            assert!(warning.is_none());
+            let script = format!("Key.Pressed(Alt+5)\nKey.Pressed(Alt+K)\nKey.Pressed({finish})");
+            let app = debug(&script).build().unwrap();
+            let result = PreferencesDialog::new(&active, path.clone()).show();
+            assert_eq!(result.is_some(), finish == "Alt+S");
+            app.run();
+            let (loaded, warning) = Preferences::load(&path);
+            assert!(warning.is_none());
+            assert_eq!(loaded.desk_cat_enabled, expected);
+        }
     }
 
     #[test]

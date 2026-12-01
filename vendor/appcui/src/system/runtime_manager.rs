@@ -1429,6 +1429,19 @@ impl RuntimeManager {
         EventProcessStatus::Ignored
     }
 
+    fn dispatch_wallpaper_press(&mut self, hit: Handle<()>, event: MouseButtonDownEvent) -> bool {
+        if hit != self.desktop_handle || !self.window_can_receive_input(self.desktop_handle)
+            || !matches!(self.mouse_locked_object, MouseLockedObject::None)
+            || !self.get_desktop_rect().contains(Point::new(event.x, event.y)) {
+            return false;
+        }
+        let data = MouseEventData { x: event.x, y: event.y, button: event.button, modifier: event.modifier.unwrap_or(self.key_modifier) };
+        let desktop = self.get_controls_mut().desktop_mut();
+        let handled = DesktopEvents::on_wallpaper_pressed(desktop.control_mut(), data) == EventProcessStatus::Processed;
+        self.repaint |= handled;
+        handled
+    }
+
     fn dispatch_mouse_over(control: &mut ControlManager, event: MouseMoveEvent, scr_x: i32, scr_y: i32, fallback_modifier: KeyModifier) -> EventProcessStatus {
         let data = MouseEventData { x: event.x - scr_x, y: event.y - scr_y, button: event.button, modifier: event.modifier.unwrap_or(fallback_modifier) };
         let response = control.control_mut().on_mouse_event(&MouseEvent::OverAt(data));
@@ -1826,7 +1839,8 @@ impl MouseMethods for RuntimeManager {
         // Hide ToolTip
         self.hide_tooltip();
         // check contextual menu
-        if !self.opened_menu_handle.is_none() && self.process_menu_mouse_click(self.opened_menu_handle, event.x, event.y) {
+        let had_menu = !self.opened_menu_handle.is_none();
+        if had_menu && self.process_menu_mouse_click(self.opened_menu_handle, event.x, event.y) {
             return;
         }
         // check appbar (only if y==0 - the event is on the appbar)
@@ -1851,6 +1865,8 @@ impl MouseMethods for RuntimeManager {
         }
         // check for a control
         let handle = self.coordinates_to_control(event.x, event.y, false);
+        // A click which just dismissed a popup continues its normal focus routing.
+        if !had_menu && self.dispatch_wallpaper_press(handle, event) { return; }
         if !handle.is_none() {
             let controls = unsafe { &mut *self.controls };
             if let Some(control) = controls.get_mut(handle) {
@@ -1925,8 +1941,9 @@ impl MouseMethods for RuntimeManager {
         // A double-click is the second physical press. Native controls retain
         // their existing DoubleClick callback; terminal controls encode that
         // callback as a press and need capture to receive its matching release.
+        let press = MouseButtonDownEvent { modifier: event.modifier, x: event.x, y: event.y, button: event.button };
         if !self.opened_menu_handle.is_none() {
-            self.process_mousebuttondown_event(MouseButtonDownEvent { modifier: event.modifier, x: event.x, y: event.y, button: event.button });
+            self.process_mousebuttondown_event(press);
             return;
         }
         // update mouse position
@@ -1937,6 +1954,7 @@ impl MouseMethods for RuntimeManager {
         self.hide_tooltip();
         // check for a control
         let handle = self.coordinates_to_control(event.x, event.y, false);
+        if self.dispatch_wallpaper_press(handle, press) { return; }
         if !handle.is_none() {
             let controls = unsafe { &mut *self.controls };
             if let Some(control) = controls.get_mut(handle) {

@@ -84,10 +84,6 @@ impl PalettePreset {
             selection,
         ] = desktop.map(rgb);
         Preferences {
-            ascii_background: super::AsciiBackground::default(),
-            terminal_lock: None,
-            panel: crate::config::preferences::PanelPreferences::default(),
-            workflow: crate::config::workflow::WorkflowPreferences::default(),
             desktop: DesktopPalette {
                 background: background_desktop,
                 surface,
@@ -102,6 +98,7 @@ impl PalettePreset {
                 background: rgb(background),
                 ansi: ansi.map(rgb),
             },
+            ..Preferences::default()
         }
     }
     pub fn matching(preferences: &Preferences) -> Option<Self> {

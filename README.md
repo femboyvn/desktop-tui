@@ -742,6 +742,13 @@ codes, Unicode art, and raster images are unsupported for this background.
 Empty files also restore the solid background. Existing settings without
 `ascii_background` retain the solid background.
 
+To add **Desk Cat**, open **Desktop > Preference > Background**, check
+**Show Desk Cat**, and **Save**. It starts off. Left-click exposed wallpaper to
+place the ball of yarn (`@`), or choose **Toss yarn for Desk Cat** in the command
+palette to throw it across the desktop. The cat chases the latest toss, swats
+the ball once, and climbs into its box. Toss again to wake it. All four
+workspaces share the cat. Its position and nap last until you quit.
+
 **Preference > Panel** configures the top-right status display. Enable or hide the panel, clock, date, Wi-Fi/network status, battery, CPU usage, RAM usage, disk usage, and network download/upload rates. Choose a 12- or 24-hour clock, seconds, a short/ISO/day-month date, and optional network interface names. **Save** applies these options immediately and persists them with the palette and password; Cancel or Escape discards them. Color presets and Reset to Femboy preserve panel settings. Ctrl+Tab cycles all five tabs; Alt+4 opens Panel and Alt+G focuses its date format.
 
 The clock uses the computer's local time. Device and resource readings refresh in the background every three seconds from Linux `/sys` and `/proc`, without extra commands or privileges. Wi-Fi shows an approximate signal percentage when the driver provides it, or `WiFi up`; wired and other routed connections show `Net up`. `Net offline` means no usable local link was detected, and `Net N/A` means status could not be read. Link status does not verify Internet access. The battery is omitted when unavailable, and `+` indicates charging; multiple system batteries use their mean percentage. Device/peripheral batteries are excluded.

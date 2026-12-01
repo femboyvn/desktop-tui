@@ -1,6 +1,7 @@
 use self::mydesktop::Commands;
 use super::activity::ActivityDialog;
 use super::confirm_system_action::ConfirmSystemAction;
+use super::desk_cat::DeskCat;
 use super::help::{help_window, HelpWindow};
 use super::panel::{self, BarLayout};
 use crate::config::preferences::Preferences;
@@ -37,6 +38,7 @@ use crate::runtime::activity::ActivityLog;
     commands = [Help, Preference, Palette, NewTerminal, ConfigureShortcut, LauncherManager, Diagnostics, Activity, Workspace1, Workspace2, Workspace3, Workspace4, RestoreSession, TerminalLock, ScreenLock, Shutdown, Restart, Exit, NoArrange, Cascade, Vertical, Horizontal, Grid, AppVisibilityToggle, OpenApp, CloseApp, AppCommand, SelectWindow, LaunchApplication, FocusWindow, HideWindow, CloseWindow, WindowCommands, BackgroundWindows, None]
 )]
 pub struct MyDesktop {
+    desk_cat: DeskCat,
     pub preferences: Preferences,
     settings_path: PathBuf,
     shortcut_dir: Option<PathBuf>,
@@ -145,6 +147,7 @@ impl MyDesktop {
         let launcher_enabled = vec![true; shortcuts.len()];
         Self {
             base: Desktop::new(),
+            desk_cat: DeskCat::new(Instant::now()),
             preferences,
             settings_path,
             shortcut_dir: None, launcher_enabled,
@@ -186,6 +189,10 @@ impl MyDesktop {
             apps_button: Handle::None,
             shortcuts,
         }
+    }
+
+    fn toss_yarn(&mut self, target: Option<Point>) -> bool {
+        self.preferences.desk_cat_enabled && !self.terminal_locked && self.desk_cat.toss(target, Instant::now())
     }
 
     pub fn apply_preferences(&mut self, preferences: Preferences) {
@@ -933,11 +940,16 @@ impl OnPaint for MyDesktop {
         for (row, line) in text.lines().enumerate() {
             surface.write_ascii(x, y + row as i32, line.as_bytes(), color, false);
         }
+        if self.preferences.desk_cat_enabled && !self.terminal_locked {
+            self.desk_cat.paint(surface, theme);
+        }
     }
 }
 impl OnResize for MyDesktop {
     fn on_resize(&mut self, _old_size: Size, _new_size: Size) {
-        let available = self.desktop_rect().size();
+        let area = self.desktop_rect();
+        self.desk_cat.resize(area);
+        let available = area.size();
         let handle = self.transfer_window; if let Some(window) = self.window_mut(handle) { window.constrain_to(available); }
         let handle = self.ai_window; if let Some(window) = self.window_mut(handle) { window.constrain_to(available); }
         for handle in self.kanban_windows.clone() { if let Some(window) = self.window_mut(handle) { window.constrain_to(available); } }
@@ -963,6 +975,15 @@ impl OnResize for MyDesktop {
 }
 
 impl DesktopEvents for MyDesktop {
+    fn on_wallpaper_pressed(&mut self, event: MouseEventData) -> EventProcessStatus {
+        if event.button == MouseButton::Left && event.modifier == KeyModifier::None
+            && self.toss_yarn(Some(Point::new(event.x, event.y))) {
+            EventProcessStatus::Processed
+        } else {
+            EventProcessStatus::Ignored
+        }
+    }
+
     fn on_preview_key_pressed(&mut self, key: Key, _: char) -> EventProcessStatus {
         if self.saving_exit || self.exit_waiting || self.exit_saved { return EventProcessStatus::Processed; }
         if self.pending_desktop.is_some() { return EventProcessStatus::Ignored; }
@@ -979,6 +1000,8 @@ impl DesktopEvents for MyDesktop {
         EventProcessStatus::Ignored
     }
     fn on_start(&mut self) {
+        let area = self.desktop_rect();
+        self.desk_cat.resize(area);
         let shortcuts = self.shortcuts.clone();
         self.status_label = self.appbar().add(appbar::Label::new("", 0, Side::Right));
         let mut desktop_menu = Menu::new();
@@ -1340,6 +1363,7 @@ impl TimerEvents for MyDesktop {
         );
         let mut changed = self.sync_taskbar();
         changed |= self.refresh_panel();
+        if self.preferences.desk_cat_enabled { changed |= self.desk_cat.advance(Instant::now()); }
         if let Some((action, result)) = self.system_actions.poll() {
             changed = true;
             if let Err(error) = result {
@@ -1593,6 +1617,64 @@ mod tests {
         MenuEvents::on_command(&mut desktop,Handle::None,Handle::None,Commands::Exit);
         app.run(); runtime.block_on(crate::runtime::processes::finish_shutdown());
     }
+    #[test]
+    fn desk_cat_wallpaper_and_palette_tosses_share_the_scene_across_workspaces() {
+        let _ui_lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        let preferences = Preferences { desk_cat_enabled: true, ..Preferences::default() };
+        let theme = build_theme(&preferences.desktop);
+        let mut desktop = MyDesktop::new(vec![], preferences, dir.path().join("settings.toml"), None, Arc::new(NoSystemActions));
+        let script = "Key.TypeText('toss yarn')\nKey.Pressed(Enter)";
+        let app = App::debug(80,24,script).app_bar().timers_count(32).build().unwrap();
+        DesktopEvents::on_start(&mut desktop);
+        let yarn = |desktop: &MyDesktop| {
+            let mut surface = Surface::new(80,24);
+            OnPaint::on_paint(desktop, &mut surface, &theme);
+            (1..24).find_map(|y| (0..80).find(|&x| surface.char(x,y).unwrap().code == '@').map(|x| Point::new(x,y)))
+        };
+        let click = MouseEventData { x: 45, y: 17, button: MouseButton::Left, modifier: KeyModifier::None };
+        assert!(desktop.on_wallpaper_pressed(click) == EventProcessStatus::Processed);
+        desktop.switch_workspace(3);
+        for event in [MouseEventData { button: MouseButton::Right, ..click }, MouseEventData { modifier: KeyModifier::Shift, ..click }] {
+            assert!(desktop.on_wallpaper_pressed(MouseEventData { x: 20, ..event }) == EventProcessStatus::Ignored);
+        }
+        assert_eq!(yarn(&desktop), Some(Point::new(45,17)));
+        desktop.show_palette();
+        assert_eq!(yarn(&desktop).unwrap().x, 79);
+        app.run();
+    }
+
+    #[test]
+    fn desk_cat_overlay_restores_custom_wallpaper_when_disabled_or_locked() {
+        let _ui_lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        let preferences = Preferences {
+            ascii_background: ("~".repeat(80) + "\n").repeat(24).try_into().unwrap(),
+            ..Preferences::default()
+        };
+        let mut desktop = MyDesktop::new(vec![], preferences.clone(), dir.path().join("settings.toml"), None, Arc::new(NoSystemActions));
+        let app = App::debug(80,24,"Paint.Enable(false)").app_bar().timers_count(32).build().unwrap();
+        DesktopEvents::on_start(&mut desktop);
+        let mut surface = Surface::new(80,24);
+        let theme = build_theme(&preferences.desktop);
+        let picture = |desktop: &MyDesktop, surface: &mut Surface| {
+            OnPaint::on_paint(desktop, surface, &theme);
+            (0..24).map(|y| (0..80).map(|x| surface.char(x,y).unwrap().code).collect::<String>()).collect::<Vec<_>>()
+        };
+        let wallpaper = picture(&desktop, &mut surface);
+        desktop.apply_preferences(Preferences { desk_cat_enabled: true, ..preferences.clone() });
+        let scene = picture(&desktop, &mut surface);
+        assert!(scene.iter().any(|row| row.contains("( o.o )")));
+        assert_eq!(scene[0], wallpaper[0]);
+        let lock = desktop.hide_for_terminal_lock();
+        assert_eq!(picture(&desktop, &mut surface), wallpaper);
+        desktop.restore_after_terminal_unlock(lock);
+        assert_eq!(picture(&desktop, &mut surface), scene);
+        desktop.apply_preferences(preferences);
+        assert_eq!(picture(&desktop, &mut surface), wallpaper);
+        app.run();
+    }
+
     #[test]
     fn ascii_background_is_centered_clipped_and_repainted_with_the_palette() {
         let _ui_lock = UI_LOCK.lock().unwrap();

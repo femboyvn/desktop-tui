@@ -381,6 +381,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn desk_cat_toss_keeps_keyboard_focus_in_the_terminal() {
+        use crate::config::preferences::Preferences;
+        use crate::platform::linux::{SystemAction, SystemActionRunner};
+        use crate::test_support::{TestDir, UI_LOCK};
+        use crate::ui::desktop::MyDesktop;
+        struct NoPower;
+        impl SystemActionRunner for NoPower {
+            fn run(&self, _: SystemAction) -> Result<(), String> { panic!("unexpected system action") }
+        }
+        let _lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        for toss in ["Mouse.Click(65,21,left)", "Key.Pressed(Ctrl+Space)\nKey.TypeText('toss yarn')\nKey.Pressed(Enter)"] {
+            let preferences = Preferences { desk_cat_enabled: true, ..Preferences::default() };
+            let parser = TerminalParser::with_palette(28,7,&preferences.terminal,None);
+            let desktop = MyDesktop::new(vec![], preferences, dir.path().join("settings.toml"), None, std::sync::Arc::new(NoPower));
+            let script = format!("Paint.Enable(false)\nMouse.Click(5,5,left)\n{toss}\nKey.TypeText('a')");
+            let mut app = App::debug(80,24,&script).app_bar().desktop(desktop).build().unwrap();
+            let mut window = Window::new("Terminal",layout!("x:1,y:1,w:30,h:9"),window::Flags::None);
+            let (tx, input) = async_channel::bounded(1);
+            let (_output, rx) = async_channel::bounded(1);
+            window.add(CustomKeyboardControl::new(tx,rx,Rc::new(RefCell::new(parser)),Layout::fill()));
+            app.add_window(window);
+            app.run();
+            assert_eq!(input.try_recv().unwrap(), Input::Data(vec![b'a']));
+        }
+    }
+
+    #[test]
     fn copy_outcome_precedes_instructions_and_new_modes_clear_stale_feedback() {
         use crate::runtime::clipboard::{Clipboard,ClipboardResult};
         let _lock = crate::test_support::UI_LOCK.lock().unwrap();
