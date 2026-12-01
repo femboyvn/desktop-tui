@@ -22,3 +22,8 @@ mod ai_chat;
 pub(crate) use ai_chat::AiChatWindow;
 
 mod ai_settings;
+
+mod clock;
+pub(crate) use clock::ClockWindow;
+mod calendar;
+pub(crate) use calendar::CalendarWindow;

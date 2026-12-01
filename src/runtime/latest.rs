@@ -29,13 +29,11 @@ impl<Q: Send + 'static, R: Send + 'static> LatestWorker<Q, R> {
                         let Ok(next) = wake.wait(state) else { return; };
                         state = next;
                     }
-                    if state.closed { return; }
-                    let Some(request) = state.request.take() else { continue; };
+                    let Some(request) = state.request.take() else { return; };
                     request
                 };
                 let result = work(request);
                 let Ok(mut state) = lock.lock() else { return; };
-                if state.closed { return; }
                 if revision == state.revision { state.result = Some((revision, result)); }
             }
         })?;
@@ -54,11 +52,20 @@ impl<Q: Send + 'static, R: Send + 'static> LatestWorker<Q, R> {
     pub fn poll(&mut self) -> Option<R> {
         self.state.0.lock().ok()?.result.take().map(|(_, value)| value)
     }
+    /// Stop accepting requests, finish the newest accepted job, and keep its result.
+    /// Join the tracked thread outside the UI loop before retrieving the result.
+    pub fn drain(&mut self) {
+        if let Ok(mut state) = self.state.0.lock() {
+            state.closed = true;
+            self.state.1.notify_one();
+        }
+    }
     pub fn close(&mut self) { close(&self.state); }
 }
 fn close<Q, R>(shared: &Arc<(Mutex<State<Q, R>>, Condvar)>) {
     if let Ok(mut state) = shared.0.lock() {
         state.closed = true;
+        state.revision = state.revision.wrapping_add(1);
         state.request = None;
         state.result = None;
         shared.1.notify_one();

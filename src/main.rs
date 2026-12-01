@@ -50,6 +50,7 @@ async fn main() -> anyhow::Result<()> {
         runner,
     );
     desktop.set_shortcut_dir(shortcut_dir);
+    let time_choices = desktop.load_time_choices();
     let app = App::with_backend(Type::CrossTerm)
         .desktop(desktop)
         .app_bar()
@@ -67,5 +68,5 @@ async fn main() -> anyhow::Result<()> {
     runtime::pdf::finish_shutdown();
     runtime::music::finish_shutdown();
     runtime::processes::finish_shutdown().await;
-    Ok(())
+    time_choices.finish()
 }

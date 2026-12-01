@@ -131,6 +131,16 @@ pub struct PanelPreferences {
     pub show_network_usage: bool,
     pub date_format: DateFormat,
 }
+impl PanelPreferences {
+    pub fn time_format(&self) -> &'static str {
+        match (self.use_24_hour, self.show_seconds) {
+            (true, false) => "%H:%M",
+            (true, true) => "%H:%M:%S",
+            (false, false) => "%I:%M %p",
+            (false, true) => "%I:%M:%S %p",
+        }
+    }
+}
 impl Default for PanelPreferences {
     fn default() -> Self {
         Self {

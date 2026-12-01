@@ -94,6 +94,8 @@ configuration/tool availability with a meaningful exit status.
 | [src/ui/native/ascii_paint.rs](src/ui/native/ascii_paint.rs) | Paint canvas input/rendering, brush/dimensions dialogs, file actions, and unsaved-action guard. |
 | [src/runtime/pdf.rs](src/runtime/pdf.rs) | Bounded anonymous PDF snapshots, Poppler metadata/page rendering, cancellation, timeouts, and helper reaping after the event loop. |
 | [src/ui/native/](src/ui/native/) | Native Image Viewer, PDF Reader, File Browser, Music Player, ASCII Paint, Kanban, and game windows and controls. |
+| [src/ui/native/clock.rs](src/ui/native/clock.rs), [src/ui/native/calendar.rs](src/ui/native/calendar.rs) | Resizable clock faces and Monday-first calendar views. The desktop timer and visibility transitions sample local time. |
+| [src/config/time_tools.rs](src/config/time_tools.rs), [src/config/state_file.rs](src/config/state_file.rs) | Desktop-owned face and view choices, coalesced background saves, and bounded reads and atomic writes shared with workspace snapshots. |
 | [src/ui/native/games.rs](src/ui/native/games.rs), [src/ui/native/games/](src/ui/native/games/) | Shared game window/input/rendering and bounded Snake, 2048, and Minesweeper rules. |
 | [src/config/shortcuts.rs](src/config/shortcuts.rs) | Serde types generated through `nestify::nest!`; `parse_shortcut_dir` loads exact .toml files deterministically, validates unique names/identities, retains source paths and resolves launcher directories. |
 | [src/ui/desktop/view.rs](src/ui/desktop/view.rs) | `MyDesktop`, app-bar menus, shortcut-to-window handles, launch/show/hide/close commands, arrangement, preferences/locking integration, and panel updates. |
@@ -193,7 +195,7 @@ modules and expose shared types and entry points through crate-scoped re-exports
    cleanup. A supervisor uses bmart (also used by virtual-terminal) to stop the
    child process tree asynchronously and retains the runner until child wait
    completes. Desktop Exit includes native windows and document handles; `main`
-   drains managed runner tasks, clipboard helpers, file mutations, browser state and audio
+   drains managed runner tasks, clipboard helpers, file mutations, clock/calendar choices, browser state and audio
    workers after the UI loop releases its controls. Music workers coalesce desired controls, stream from bounded
    encoded input. A bounded PCM buffer feeds a nonblocking audio callback;
    closure silences it immediately, and device teardown joins its callback thread.
@@ -230,9 +232,9 @@ The complete user example lives in [README.md](README.md). Source definitions in
   extension associations. Rebinding accepts Ctrl/Alt-modified keys or function
   keys, excluding Ctrl+C, Escape and Enter. Open with persists explicit choices
   by native identity or external stable launcher ID, independently of menu slots.
-- Session and browser state are outside shortcut discovery. Both use
+- Workspace, clock/calendar, and browser state use
   `ProjectDirs::state_dir().unwrap_or(data_local_dir())`: `session.toml` for
-  windows and `state/browser.toml` for browser settings. On Linux this is normally
+  windows, `time-tools.toml` for clock face and calendar view, and `state/browser.toml` for browser settings. On Linux this is normally
   `$XDG_STATE_HOME/desktop-tui` or `~/.local/state/desktop-tui`.
 
 ## Current boundaries to understand before changing code

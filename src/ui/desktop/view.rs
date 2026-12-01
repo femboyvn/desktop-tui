@@ -3,8 +3,9 @@ use super::activity::ActivityDialog;
 use super::confirm_system_action::ConfirmSystemAction;
 use super::desk_cat::DeskCat;
 use super::help::{help_window, HelpWindow};
-use super::panel::{self, BarLayout};
+use super::panel::{self, PanelContent, PanelItems};
 use crate::config::preferences::Preferences;
+use crate::config::time_tools::TimeChoices;
 use crate::config::Shortcut;
 use crate::config::catalog::{self, AppId, GameKind};
 use crate::platform::linux::{StatusMonitor, SystemAction, SystemActionRunner, SystemActions};
@@ -12,7 +13,7 @@ use crate::ui::locking::{LockSetupDialog, TerminalLockScreen};
 use crate::ui::preferences::PreferencesDialog;
 use crate::ui::terminal::{TuiWindow, LaunchContext, TerminalAction};
 use super::open_with::OpenWithDialog;
-use crate::ui::native::{self, ImageWindow, BrowserWindow, MusicWindow, GameWindow, PdfWindow, PaintWindow, KanbanWindow, KanbanAction, AiChatWindow, TransferWindow};
+use crate::ui::native::{self, ImageWindow, BrowserWindow, MusicWindow, GameWindow, PdfWindow, PaintWindow, KanbanWindow, KanbanAction, AiChatWindow, TransferWindow, CalendarWindow, ClockWindow};
 use crate::ui::build_theme;
 use appcui::prelude::appbar::MenuButton;
 use appcui::prelude::menu::{Command, SingleChoice};
@@ -20,6 +21,7 @@ use appcui::prelude::*;
 use appcui::ui::appbar::Side;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -85,6 +87,9 @@ pub struct MyDesktop {
     browser_window: Handle<BrowserWindow>,
     music_window: Handle<MusicWindow>,
     pdf_window: Handle<PdfWindow>,
+    clock_window: Handle<ClockWindow>,
+    calendar_window: Handle<CalendarWindow>,
+    time_choices: Rc<TimeChoices>,
     transfer_window: Handle<TransferWindow>,
     ai_window: Handle<AiChatWindow>,
     paint_window: Handle<PaintWindow>,
@@ -96,13 +101,14 @@ pub struct MyDesktop {
     pending_desktop: Option<DesktopIntent>,
     game_windows: HashMap<GameKind, Handle<GameWindow>>,
     document_windows: Vec<Handle<TuiWindow>>,
-    pub status_label: Handle<appbar::Label>,
+    panel_items: PanelItems,
     status: StatusMonitor,
     apps_button: Handle<MenuButton>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum WindowTarget {
+    Clock(Handle<ClockWindow>), Calendar(Handle<CalendarWindow>),
     Transfer(Handle<TransferWindow>), AiChat(Handle<AiChatWindow>), Kanban(Handle<KanbanWindow>), Paint(Handle<PaintWindow>), Terminal(Handle<TuiWindow>), Browser(Handle<BrowserWindow>), Image(Handle<ImageWindow>), Music(Handle<MusicWindow>), Pdf(Handle<PdfWindow>), Game(Handle<GameWindow>), Help(Handle<HelpWindow>),
 }
 #[derive(Clone, PartialEq)]
@@ -121,6 +127,7 @@ fn taskbar_caption(title: &str) -> String {
 enum DesktopIntent { Exit, Power(SystemAction) }
 
 struct LockVisibility {
+    time_tools: Vec<(WindowTarget, bool)>,
     transfer: Option<(Handle<TransferWindow>,bool)>,
     ai: Option<(Handle<AiChatWindow>,bool)>,
     kanban: Vec<(Handle<KanbanWindow>, bool)>,
@@ -136,6 +143,21 @@ struct LockVisibility {
 
 impl MyDesktop {
     pub fn set_shortcut_dir(&mut self, path: PathBuf) { self.shortcut_dir = Some(path); self.session_path = session::session_path(); }
+    pub fn load_time_choices(&mut self) -> Rc<TimeChoices> {
+        if let Some(path) = self.session_path.as_ref().map(|path| path.with_file_name("time-tools.toml")) {
+            match TimeChoices::open(path.clone()) {
+                Ok(choices) => self.time_choices = Rc::new(choices),
+                Err(error) => {
+                    let warning = format!("Cannot load {}. Clock and calendar choices will last for this session.\n{error:#}", path.display());
+                    self.startup_warning = Some(match self.startup_warning.take() {
+                        Some(existing) => format!("{existing}\n{warning}"),
+                        None => warning,
+                    });
+                }
+            }
+        }
+        Rc::clone(&self.time_choices)
+    }
     pub fn new(
         shortcuts: Vec<Shortcut>,
         preferences: Preferences,
@@ -173,11 +195,14 @@ impl MyDesktop {
             application_root: Handle::None, apps_menu: Handle::None, background_menu: Handle::None,
             background_entry: Handle::None, window_selectors: Vec::new(),
             app_windows: HashMap::new(),
-            status_label: Handle::None,
+            panel_items: PanelItems::default(),
             image_window: Handle::None,
             browser_window: Handle::None,
             music_window: Handle::None,
             pdf_window: Handle::None,
+            clock_window: Handle::None,
+            calendar_window: Handle::None,
+            time_choices: Rc::default(),
             transfer_window: Handle::None,
             ai_window: Handle::None,
             paint_window: Handle::None, pending_desktop: None,
@@ -207,6 +232,7 @@ impl MyDesktop {
         let pdf = self.pdf_window;
         if let Some(window) = self.window_mut(pdf) { window.apply_background(preferences.desktop.surface); }
         self.preferences = preferences;
+        self.refresh_time_windows();
         self.refresh_panel();
     }
 
@@ -236,6 +262,16 @@ impl MyDesktop {
                 let title = window.title().split(" — ").next().unwrap_or("Image Viewer");
                 let caption = if title == "Image Viewer" { title.to_owned() } else { format!("Image Viewer: {title}") };
                 (caption, window.is_visible(), None)
+            }
+            WindowTarget::Clock(handle) => {
+                let window = self.windowt(handle)?;
+                if window.is_closing() { return None; }
+                (window.title().to_owned(), window.is_visible(), None)
+            }
+            WindowTarget::Calendar(handle) => {
+                let window = self.windowt(handle)?;
+                if window.is_closing() { return None; }
+                (window.title().to_owned(), window.is_visible(), None)
             }
             WindowTarget::Transfer(handle) => {
                 let window = self.windowt(handle)?; if window.is_closing() { return None; }
@@ -280,36 +316,17 @@ impl MyDesktop {
     }
     fn focus_window(&mut self, target: WindowTarget) {
         self.reveal_workspace(target);
-        match target {
-            WindowTarget::Terminal(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
-            WindowTarget::Transfer(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
-            WindowTarget::Browser(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
-            WindowTarget::Image(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
-            WindowTarget::Music(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
-            WindowTarget::AiChat(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
-            WindowTarget::Kanban(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
-            WindowTarget::Paint(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
-            WindowTarget::Pdf(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
-            WindowTarget::Game(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
-            WindowTarget::Help(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(true); window.request_focus(); },
+        if let Some(window) = self.target_base_mut(target) {
+            window.set_visible(true);
+            window.request_focus();
         }
+        self.refresh_time_windows();
         if let Some(method) = self.arrange_method { self.arrange_workspace(method); }
     }
     fn hide_window(&mut self, target: WindowTarget) {
         if let Some(member) = self.members.iter_mut().find(|member| member.target == target) { member.hidden = true; }
-        match target {
-            WindowTarget::Terminal(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(false); },
-            WindowTarget::Transfer(handle) => if let Some(window) = self.window_mut(handle) { window.suspend(); window.set_visible(false); },
-            WindowTarget::Browser(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(false); },
-            WindowTarget::Image(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(false); },
-            WindowTarget::Music(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(false); },
-            WindowTarget::AiChat(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(false); },
-            WindowTarget::Kanban(handle) => if let Some(window) = self.window_mut(handle) { window.suspend(); window.set_visible(false); },
-            WindowTarget::Paint(handle) => if let Some(window) = self.window_mut(handle) { window.suspend(); window.set_visible(false); },
-            WindowTarget::Pdf(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(false); },
-            WindowTarget::Game(handle) => if let Some(window) = self.window_mut(handle) { window.suspend(); window.set_visible(false); },
-            WindowTarget::Help(handle) => if let Some(window) = self.window_mut(handle) { window.set_visible(false); },
-        }
+        self.suspend_target(target);
+        if let Some(window) = self.target_base_mut(target) { window.set_visible(false); }
     }
     fn close_window(&mut self, target: WindowTarget) {
         if matches!(target,WindowTarget::Paint(_)|WindowTarget::Kanban(_)|WindowTarget::AiChat(_)) {
@@ -318,6 +335,8 @@ impl MyDesktop {
         }
         match target {
             WindowTarget::Terminal(handle) => if let Some(window) = self.window_mut(handle) { window.close_command(); },
+            WindowTarget::Clock(handle) => if let Some(window) = self.window_mut(handle) { window.shutdown(); },
+            WindowTarget::Calendar(handle) => if let Some(window) = self.window_mut(handle) { window.shutdown(); },
             WindowTarget::Transfer(handle) => if let Some(window) = self.window_mut(handle) { window.shutdown(); },
             WindowTarget::Browser(handle) => if let Some(window) = self.window_mut(handle) { window.close(); },
             WindowTarget::Image(handle) => if let Some(window) = self.window_mut(handle) { window.shutdown(); },
@@ -392,56 +411,24 @@ impl MyDesktop {
         let root = self.application_root;
         let item = self.background_entry;
         if let Some(item) = self.menuitem_mut(root, item) { item.set_enabled(!hidden.is_empty()); }
-        let status = self.status_label;
-        if let Some(label) = self.appbar().get_mut(status) { let caption = label.caption().to_owned(); label.set_caption(&caption); }
+        self.panel_items.request_layout(self.appbar());
         true
     }
 
-    fn panel_caption(&self) -> (String, String, BarLayout) {
-        let now = chrono::Local::now().naive_local();
-        let pending = self.system_actions.is_pending();
-        let status = panel::render(
-            &self.preferences.panel,
-            &self.status.snapshot,
-            now,
-            usize::MAX,
-            pending,
-        );
-        let unread = self.activity.unread();
-        let activity = if unread > 0 { format!("Activity {unread} ") } else { String::new() };
-        let full = if activity.is_empty() || status.is_empty() { format!("{activity}{status}") }
-            else { format!("{} | {status}",activity.trim_end()) };
+    fn panel_content(&self) -> PanelContent {
         let widths = self.window_tasks.iter().filter(|task| task.info.visible)
             .map(|task| taskbar_caption(&task.info.caption).chars().count() + 2).collect::<Vec<_>>();
-        let layout = panel::bar_layout(self.terminal_size().width as usize, full.len(), &widths);
-        let compact = if unread > 0 { format!("A{unread} ") } else { String::new() };
-        let indicator = if activity.len() <= layout.status_width { activity }
-            else if compact.len() <= layout.status_width { compact } else { String::new() };
-        let status = panel::render(
-            &self.preferences.panel,
-            &self.status.snapshot,
-            now,
-            layout.status_width.saturating_sub(indicator.len()),
-            pending,
-        );
-        (format!("{indicator}{status}"), full, layout)
+        panel::content(
+            &self.preferences.panel, &self.status.snapshot, chrono::Local::now().naive_local(),
+            self.system_actions.is_pending(), self.activity.unread(), self.terminal_size().width as usize,
+            &widths,
+        )
     }
+
     fn refresh_panel(&mut self) -> bool {
-        if self.status_label.is_none() || self.terminal_locked {
-            return false;
-        }
-        let (caption, full, _) = self.panel_caption();
-        let handle = self.status_label;
-        if let Some(label) = self.appbar().get_mut(handle) {
-            let changed = label.caption() != caption;
-            if changed {
-                label.set_caption(&caption);
-            }
-            label.set_tooltip(&full.trim().replace(" | ", "\n"));
-            changed
-        } else {
-            false
-        }
+        if self.panel_items.clock.is_none() || self.terminal_locked { return false; }
+        let content = self.panel_content();
+        self.panel_items.update(self.appbar(), &content, false)
     }
 
     fn terminal_handles(&self) -> Vec<Handle<TuiWindow>> {
@@ -449,7 +436,13 @@ impl MyDesktop {
     }
     fn hide_for_terminal_lock(&mut self) -> LockVisibility {
         self.terminal_locked = true;
-        let mut visibility = LockVisibility { transfer: None, ai: None, kanban: Vec::new(), paint: None, terminals: Vec::new(), help: Vec::new(), image: None, browser: None, music: None, pdf: None, games: Vec::new() };
+        let mut visibility = LockVisibility { time_tools: Vec::new(), transfer: None, ai: None, kanban: Vec::new(), paint: None, terminals: Vec::new(), help: Vec::new(), image: None, browser: None, music: None, pdf: None, games: Vec::new() };
+        for target in [WindowTarget::Clock(self.clock_window), WindowTarget::Calendar(self.calendar_window)] {
+            if let Some(window) = self.target_base_mut(target) {
+                visibility.time_tools.push((target, window.is_visible()));
+                window.set_visible(false);
+            }
+        }
         for handle in self.terminal_handles() {
             if let Some(window) = self.window_mut(handle) {
                 visibility.terminals.push((handle, window.is_visible()));
@@ -517,7 +510,11 @@ impl MyDesktop {
             && let Some(window) = self.window_mut(handle) { window.set_visible(visible); }
         for (handle, visible) in visibility.games { if let Some(window) = self.window_mut(handle) { window.set_visible(visible); } }
         for (handle, visible) in visibility.help { if let Some(window) = self.window_mut(handle) { window.set_visible(visible); } }
+        for (target, visible) in visibility.time_tools {
+            if let Some(window) = self.target_base_mut(target) { window.set_visible(visible); }
+        }
         self.terminal_locked = false;
+        self.refresh_time_windows();
         if let Some(method) = self.arrange_method { self.arrange_workspace(method); }
         self.sync_taskbar();
         self.refresh_panel();
@@ -597,6 +594,8 @@ impl MyDesktop {
             },
             DesktopIntent::Exit => {
                 self.exit_saved = true;
+                self.close_window(WindowTarget::Clock(self.clock_window));
+                self.close_window(WindowTarget::Calendar(self.calendar_window));
                 let transfer = self.transfer_window; if let Some(window) = self.window_mut(transfer) { window.shutdown(); }
                 let ai = self.ai_window; if let Some(window) = self.window_mut(ai) { window.shutdown(); }
                 for handle in self.kanban_windows.clone() { if let Some(window) = self.window_mut(handle) { window.shutdown(); } }
@@ -837,6 +836,39 @@ impl MyDesktop {
         if let Err(error) = result { dialogs::error("Cannot open selection",&format!("{error:#}")); }
     }
 
+    fn open_clock(&mut self) {
+        let target = WindowTarget::Clock(self.clock_window);
+        if self.window_info(target).is_some() { self.focus_window(target); return; }
+        let mut window = ClockWindow::new(Rc::clone(&self.time_choices), chrono::Local::now().naive_local(), &self.preferences.panel);
+        Self::constrain_time_window(&mut window, self.desktop_rect().size());
+        self.clock_window = self.add_window(window);
+        self.track_window(WindowTarget::Clock(self.clock_window));
+    }
+
+    fn open_calendar(&mut self) {
+        let target = WindowTarget::Calendar(self.calendar_window);
+        if self.window_info(target).is_some() { self.focus_window(target); return; }
+        let mut window = CalendarWindow::new(Rc::clone(&self.time_choices), chrono::Local::now().date_naive());
+        Self::constrain_time_window(&mut window, self.desktop_rect().size());
+        self.calendar_window = self.add_window(window);
+        self.track_window(WindowTarget::Calendar(self.calendar_window));
+    }
+
+    fn constrain_time_window(window: &mut Window, available: Size) {
+        window.set_size_bounds(1, 1, available.width.clamp(1, u16::MAX.into()) as u16,
+            available.height.clamp(1, u16::MAX.into()) as u16);
+    }
+
+    fn refresh_time_windows(&mut self) -> bool {
+        let now = chrono::Local::now().naive_local();
+        let panel = self.preferences.panel.clone();
+        let clock = self.clock_window;
+        let calendar = self.calendar_window;
+        let clock_changed = self.window_mut(clock).filter(|w| w.is_visible()).is_some_and(|w| w.refresh(now, &panel));
+        let calendar_changed = self.window_mut(calendar).filter(|w| w.is_visible()).is_some_and(|w| w.refresh(now.date()));
+        clock_changed || calendar_changed
+    }
+
     fn open_game(&mut self, kind: GameKind) {
         if let Some(handle) = self.game_windows.get(&kind).copied() { self.reveal_workspace(WindowTarget::Game(handle)); }
         if let Some(handle) = self.game_windows.get(&kind).copied()
@@ -864,6 +896,8 @@ impl MyDesktop {
                 let shortcut = self.shortcuts[index].clone();
                 self.launch_external(index, shortcut.command, shortcut.args);
             }
+            AppId::DesktopClock => self.open_clock(),
+            AppId::Calendar => self.open_calendar(),
             AppId::ImageViewer => self.open_image(None),
             AppId::FileTransfer => if let Err(error) = self.open_file_transfer() { dialogs::error("Cannot open File Transfer",&format!("{error:#}")); },
             AppId::FileBrowser => self.open_browser(),
@@ -950,6 +984,9 @@ impl OnResize for MyDesktop {
         let area = self.desktop_rect();
         self.desk_cat.resize(area);
         let available = area.size();
+        for target in [WindowTarget::Clock(self.clock_window), WindowTarget::Calendar(self.calendar_window)] {
+            if let Some(window) = self.target_base_mut(target) { Self::constrain_time_window(window, available); }
+        }
         let handle = self.transfer_window; if let Some(window) = self.window_mut(handle) { window.constrain_to(available); }
         let handle = self.ai_window; if let Some(window) = self.window_mut(handle) { window.constrain_to(available); }
         for handle in self.kanban_windows.clone() { if let Some(window) = self.window_mut(handle) { window.constrain_to(available); } }
@@ -960,16 +997,8 @@ impl OnResize for MyDesktop {
         }
         self.fit_workspace_windows();
         if !self.terminal_locked && let Some(method) = self.arrange_method { self.arrange_workspace(method); }
-        if self.terminal_locked || self.status_label.is_none() {
-            return;
-        }
-        let handle = self.status_label;
-        if let Some(label) = self.appbar().get_mut(handle) {
-            // AppCUI truncates the shown appbar items on resize without asking
-            // us to rebuild them. Force refresh even with an empty/unchanged
-            // caption, so Apps grouping and newly available menus are rebuilt.
-            let caption = label.caption().to_owned();
-            label.set_caption(&caption);
+        if !self.terminal_locked && !self.panel_items.clock.is_none() {
+            self.panel_items.request_layout(self.appbar());
         }
     }
 }
@@ -1003,7 +1032,7 @@ impl DesktopEvents for MyDesktop {
         let area = self.desktop_rect();
         self.desk_cat.resize(area);
         let shortcuts = self.shortcuts.clone();
-        self.status_label = self.appbar().add(appbar::Label::new("", 0, Side::Right));
+        self.panel_items = PanelItems::new(self.appbar());
         let mut desktop_menu = Menu::new();
 
         desktop_menu.add(Command::new("Help", Key::None, Commands::Help));
@@ -1156,26 +1185,25 @@ impl DesktopEvents for MyDesktop {
 }
 
 impl AppBarEvents for MyDesktop {
+    fn on_button_click(&mut self, button: Handle<appbar::Button>) {
+        if self.terminal_locked || self.saving_exit || self.exit_waiting || self.exit_saved { return; }
+        if self.appbar().get(button).is_none_or(|item| item.caption().is_empty()) { return; }
+        if button == self.panel_items.clock { self.launch_application(AppId::DesktopClock); }
+        if button == self.panel_items.date { self.launch_application(AppId::Calendar); }
+    }
+
     fn on_update(&self, app_bar: &mut AppBar) {
         if self.terminal_locked {
             return;
         }
-        let (caption, full, layout) = self.panel_caption();
-        if let Some(label) = app_bar.get_mut(self.status_label) {
-            if label.caption() != caption {
-                label.set_caption(&caption);
-            }
-            label.set_tooltip(&full.trim().replace(" | ", "\n"));
-        }
-        if !caption.is_empty() {
-            app_bar.show(self.status_label);
-        }
+        let content = self.panel_content();
+        self.panel_items.update(app_bar, &content, true);
         app_bar.show(self.desktop_menu);
         app_bar.show(self.application_menu);
         app_bar.show(self.arrange_menu);
         app_bar.show(self.separator);
 
-        if layout.grouped_apps {
+        if content.grouped_apps {
             app_bar.show(self.apps_button);
         } else {
             for task in self.window_tasks.iter().filter(|task| task.info.visible) { app_bar.show(task.button); }
@@ -1189,6 +1217,8 @@ impl MenuEvents for MyDesktop {
         if let Some(task) = self.window_tasks.iter().find(|task| menu.get(task.focus).is_some()) {
             match task.info.target {
                 WindowTarget::Terminal(handle) => Window::update_control(handle, |window| { window.request_focus(); }),
+                WindowTarget::Clock(handle) => Window::update_control(handle, |window| { window.request_focus(); }),
+                WindowTarget::Calendar(handle) => Window::update_control(handle, |window| { window.request_focus(); }),
                 WindowTarget::Transfer(handle) => Window::update_control(handle, |window| { window.request_focus(); }),
                 WindowTarget::Browser(handle) => Window::update_control(handle, |window| { window.request_focus(); }),
                 WindowTarget::Image(handle) => Window::update_control(handle, |window| { window.request_focus(); }),
@@ -1362,7 +1392,12 @@ impl TimerEvents for MyDesktop {
                     || settings.show_network_usage),
         );
         let mut changed = self.sync_taskbar();
+        changed |= self.refresh_time_windows();
         changed |= self.refresh_panel();
+        if let Some(error) = self.time_choices.save_error() {
+            dialogs::error("Clock and calendar choices were not saved", &format!("{error:#}"));
+            changed = true;
+        }
         if self.preferences.desk_cat_enabled { changed |= self.desk_cat.advance(Instant::now()); }
         if let Some((action, result)) = self.system_actions.poll() {
             changed = true;
@@ -1384,6 +1419,62 @@ mod tests {
     use crate::config::preferences::Rgb;
     use crate::test_support::{TestDir, UI_LOCK};
     use virtual_terminal::{Input, Output};
+    #[test]
+    fn clock_and_calendar_launch_across_menu_palette_workspaces_lock_and_restore() {
+        let _lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        let mut desktop = MyDesktop::new(vec![], Preferences::default(), dir.path().join("preferences.toml"), None, Arc::new(NoSystemActions));
+        let app = App::debug(80, 24, "Key.TypeText('Launch: Calendar')\nKey.Pressed(Enter)\nKey.Pressed(Escape)\nKey.Pressed(Escape)\nKey.Pressed(Escape)").app_bar().timers_count(32).build().unwrap();
+        DesktopEvents::on_start(&mut desktop);
+        let command = desktop.application_commands.iter().find(|entry| entry.1 == AppId::DesktopClock).unwrap().0;
+        MenuEvents::on_command(&mut desktop, Handle::None, command, Commands::LaunchApplication);
+        desktop.show_palette();
+        let clock = WindowTarget::Clock(desktop.clock_window);
+        let calendar = WindowTarget::Calendar(desktop.calendar_window);
+        assert!(desktop.window_info(clock).unwrap().visible);
+        assert!(desktop.window_info(calendar).unwrap().visible);
+        desktop.arrange_workspace(desktop::ArrangeWindowsMethod::Vertical);
+        // AppCUI applies requested geometry on its next layout pass.
+        desktop.show_palette();
+        let clock_base = desktop.target_base(clock).unwrap();
+        let calendar_base = desktop.target_base(calendar).unwrap();
+        assert!(clock_base.position().x + clock_base.size().width as i32 <= calendar_base.position().x);
+        desktop.hide_window(calendar);
+        let lock = desktop.hide_for_terminal_lock();
+        assert!(!desktop.window_info(clock).unwrap().visible);
+        desktop.restore_after_terminal_unlock(lock);
+        assert!(desktop.window_info(clock).unwrap().visible);
+        assert!(!desktop.window_info(calendar).unwrap().visible);
+        desktop.move_to_workspace(calendar, 1);
+        desktop.launch_application(AppId::Calendar);
+        assert_eq!(desktop.active_workspace, 1);
+        assert!(desktop.window_info(calendar).unwrap().visible);
+        assert!(!desktop.window_info(clock).unwrap().visible);
+        desktop.launch_application(AppId::DesktopClock);
+        assert_eq!(desktop.active_workspace, 0);
+        assert_eq!(desktop.window_order, [clock, calendar]);
+        let session = desktop.session_snapshot();
+        assert_eq!(session.windows.len(), 2);
+        for (target, saved, id) in [(clock, &session.windows[0], "desktop_clock"), (calendar, &session.windows[1], "calendar")] {
+            assert!(matches!(&saved.launch, SavedLaunch::Native { app, path: None } if app == id));
+            desktop.close_window(target);
+            assert!(desktop.window_info(target).is_none());
+            // Restore geometry captured on a much larger terminal.
+            let mut saved = saved.clone();
+            saved.x = 100;
+            saved.y = 50;
+            let restored = desktop.restore_window(saved).unwrap();
+            assert_ne!(restored, target);
+            assert!(desktop.window_info(restored).is_some());
+            desktop.show_palette();
+            let area = desktop.desktop_rect();
+            let window = desktop.target_base(restored).unwrap();
+            assert!(window.position().x + window.size().width as i32 <= area.right() + 1);
+            assert!(window.position().y + window.size().height as i32 <= area.bottom() + 1);
+        }
+        app.run();
+    }
+
     #[test]
     fn file_transfer_launch_reuses_and_restores_a_disconnected_utility_window() {
         let _lock = UI_LOCK.lock().unwrap();
@@ -1930,18 +2021,61 @@ mod tests {
         app.run();
     }
     #[test]
-    fn narrow_overflow_keeps_hide_and_close_actions_reachable() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "ui::desktop::view::tests::resizing_regroups_and_restores_apps_with_panel_enabled_or_disabled", "--nocapture"])
-            .env("DESKTOP_TUI_OVERFLOW_ACTIONS", "1").output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let raw = String::from_utf8_lossy(&output.stdout);
+    fn panel_mouse_targets_track_time_date_and_padding_across_resize() {
+        const CHILD: &str = "DESKTOP_TUI_PANEL_MOUSE_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "ui::desktop::view::tests::panel_mouse_targets_track_time_date_and_padding_across_resize", "--nocapture"])
+                .env(CHILD, "1").output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let text = debug_screen_text(&output.stdout);
+            let rows: Vec<_> = text.lines().filter(|line| line.starts_with("|  0 |")).collect();
+            assert_eq!(rows.len(), 4);
+            assert!(!rows[0].contains("Desktop Clock") && !rows[0].contains("Calendar"), "{}", rows[0]);
+            for row in &rows[1..3] {
+                assert!(row.contains("Desktop Clock") && !row.contains("Calendar"), "{row}");
+            }
+            assert!(rows[3].contains("Desktop Clock") && rows[3].contains("Calendar"), "{}", rows[3]);
+            return;
+        }
+        let _lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        let preferences = Preferences {
+            panel: crate::config::preferences::PanelPreferences {
+                show_network: false, show_battery: false, show_cpu: false, show_ram: false,
+                show_disk: false, show_network_usage: false,
+                date_format: crate::config::preferences::DateFormat::DayMonth, ..Default::default()
+            },
+            ..Default::default()
+        };
+        let desktop = MyDesktop::new(vec![], preferences, dir.path().join("settings.toml"), None, Arc::new(NoSystemActions));
+        // Only HH:MM fits at 46 columns. At 120 the date covers cells
+        // 114..=118; separators and the trailing cell must stay passive.
+        let script = "Resize(46,24)\nMouse.Click(45,0,left)\nResize(120,24)\nPaint('no window')\n\
+            Resize(46,24)\nMouse.Click(44,0,left)\nResize(120,24)\nPaint('clock only')\n\
+            Mouse.Click(112,0,left)\nMouse.Click(119,0,left)\nPaint('padding')\n\
+            Mouse.Click(118,0,left)\nPaint('calendar')";
+        App::debug(120,24,script).desktop(desktop).app_bar().timers_count(32).build().unwrap().run();
+    }
+
+    fn debug_screen_text(stdout: &[u8]) -> String {
+        let raw = String::from_utf8_lossy(stdout);
         let mut text = String::new();
         let mut chars = raw.chars();
         while let Some(ch) = chars.next() {
             if ch == '\x1b' { for next in chars.by_ref() { if next.is_ascii_alphabetic() { break; } } }
             else { text.push(ch); }
         }
+        text
+    }
+
+    #[test]
+    fn narrow_overflow_keeps_hide_and_close_actions_reachable() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "ui::desktop::view::tests::resizing_regroups_and_restores_apps_with_panel_enabled_or_disabled", "--nocapture"])
+            .env("DESKTOP_TUI_OVERFLOW_ACTIONS", "1").output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let text = debug_screen_text(&output.stdout);
         assert_eq!(text.matches("Hide (run in background)").count(), 2, "overflow must expose Hide for both panel states");
         assert!(text.contains("Close"));
     }
@@ -2008,7 +2142,7 @@ mod tests {
         let mut desktop = MyDesktop::new(vec![], Preferences::default(), dir.path().join("settings.toml"), None, Arc::new(NoSystemActions));
         let app = App::debug(80,24,"Paint.Enable(false)").app_bar().timers_count(32).build().unwrap();
         DesktopEvents::on_start(&mut desktop);
-        assert_eq!(desktop.application_commands.len(), 15);
+        assert_eq!(desktop.application_commands.len(), 17);
         let browser_command = desktop.application_commands.iter().find(|entry| entry.1 == AppId::FileBrowser).unwrap().0;
         MenuEvents::on_command(&mut desktop, Handle::None, browser_command, Commands::LaunchApplication);
         let browser = desktop.browser_window;

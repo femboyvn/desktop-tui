@@ -71,7 +71,7 @@ an explicit shortcut directory is used. Typical locations are:
 
 No sample shortcuts are copied into the default directory. Platform-specific
 configuration paths do not establish runtime support beyond the Unix PTY
-requirement. An empty directory still provides the fifteen starter apps through Application.
+requirement. An empty directory still provides the seventeen starter apps through Application.
 External starters (`sh`, `btm`, and `nano`) require separately installed tools.
 Carboxyl is included in the portable Linux package; source/Cargo installations
 can use a separately installed copy.

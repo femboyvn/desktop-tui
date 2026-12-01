@@ -52,9 +52,10 @@ impl MyDesktop {
         if let Some(method) = self.arrange_method { self.arrange_workspace(method); }
         if let Some(target) = self.members.iter().rev().find(|member| member.workspace == workspace && !member.hidden).map(|member| member.target)
             && let Some(window) = self.target_base_mut(target) { window.request_focus(); }
+        self.refresh_time_windows();
         self.sync_taskbar(); self.refresh_panel();
     }
-    fn suspend_target(&mut self, target: WindowTarget) {
+    pub(super) fn suspend_target(&mut self, target: WindowTarget) {
         match target {
             WindowTarget::Transfer(h) => if let Some(w) = self.window_mut(h) { w.suspend(); },
             WindowTarget::Kanban(handle) => if let Some(window) = self.window_mut(handle) { window.suspend(); },
@@ -69,6 +70,7 @@ impl MyDesktop {
         let visible = self.members.iter().find(|member| member.target == target).is_some_and(|member| member.workspace == self.active_workspace && !member.hidden);
         if !visible { self.suspend_target(target); }
         if let Some(window) = self.target_base_mut(target) { window.set_visible(visible); }
+        self.refresh_time_windows();
         self.sync_taskbar(); self.refresh_panel();
     }
     pub(super) fn arrange_workspace(&mut self, method: desktop::ArrangeWindowsMethod) {
@@ -120,6 +122,8 @@ impl MyDesktop {
                 WindowTarget::Image(handle) => SavedLaunch::Native { app: "image".into(),path: self.windowt(handle)?.document_path().as_deref().map(SavedPath::new) },
                 WindowTarget::Pdf(handle) => SavedLaunch::Native { app: "pdf".into(),path: self.windowt(handle)?.document_path().as_deref().map(SavedPath::new) },
                 WindowTarget::Music(handle) => SavedLaunch::Native { app: "music".into(),path: self.windowt(handle)?.document_path().as_deref().map(SavedPath::new) },
+                WindowTarget::Clock(_) => SavedLaunch::Native { app: "desktop_clock".into(), path: None },
+                WindowTarget::Calendar(_) => SavedLaunch::Native { app: "calendar".into(), path: None },
                 WindowTarget::Transfer(_) => SavedLaunch::Native { app: "file_transfer".into(),path: None },
                 WindowTarget::AiChat(_) => SavedLaunch::Native { app: "ai_chat".into(),path: None },
                 WindowTarget::Kanban(handle) => SavedLaunch::Native { app: "kanban".into(),path: Some(SavedPath::new(&self.windowt(handle)?.document_path()?)) },
@@ -250,6 +254,16 @@ impl MyDesktop {
                 "image" => { anyhow::ensure!(self.windowt(self.image_window).is_none(),"Image Viewer is already open; existing window kept"); anyhow::ensure!(path.is_some(),"Saved image has no path"); self.open_image(path); WindowTarget::Image(self.image_window) },
                 "pdf" => { anyhow::ensure!(self.windowt(self.pdf_window).is_none(),"PDF Reader is already open; existing window kept"); self.open_pdf(path); WindowTarget::Pdf(self.pdf_window) },
                 "music" => { anyhow::ensure!(self.windowt(self.music_window).is_none(),"Music Player is already open; existing window kept"); self.open_music(path); WindowTarget::Music(self.music_window) },
+                "desktop_clock" => {
+                    anyhow::ensure!(self.window_info(WindowTarget::Clock(self.clock_window)).is_none(), "Desktop Clock is already open");
+                    self.open_clock();
+                    WindowTarget::Clock(self.clock_window)
+                }
+                "calendar" => {
+                    anyhow::ensure!(self.window_info(WindowTarget::Calendar(self.calendar_window)).is_none(), "Calendar is already open");
+                    self.open_calendar();
+                    WindowTarget::Calendar(self.calendar_window)
+                }
                 "file_transfer" => {
                     anyhow::ensure!(self.windowt(self.transfer_window).is_none(),"File Transfer is already open");
                     self.open_file_transfer()?; WindowTarget::Transfer(self.transfer_window)
@@ -269,11 +283,11 @@ impl MyDesktop {
             },
         };
         if let Some(member) = self.members.iter_mut().find(|member| member.target == target) { member.workspace = saved.workspace; member.hidden = saved.hidden; }
-        let size = self.desktop_rect().size();
+        let (position, size) = fit_geometry(self.desktop_rect(), Point::new(saved.x, saved.y),
+            Size::new(saved.width.into(), saved.height.into()));
         if let Some(window) = self.target_base_mut(target) {
-            window.set_size(saved.width.min(size.width.max(1).min(u16::MAX as u32) as u16),saved.height.min(size.height.max(1).min(u16::MAX as u32) as u16));
-            let actual = window.size();
-            window.set_position(saved.x.clamp(0,size.width.saturating_sub(actual.width) as i32),saved.y.clamp(0,size.height.saturating_sub(actual.height) as i32));
+            window.set_size(size.width as u16, size.height as u16);
+            window.set_position(position.x, position.y);
             window.set_visible(false);
         }
         Ok(target)

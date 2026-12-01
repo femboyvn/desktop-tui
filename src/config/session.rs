@@ -1,11 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_SESSION_BYTES: u64 = 1024 * 1024;
 pub(crate) const WORKSPACE_COUNT: u8 = 4;
@@ -78,16 +74,7 @@ fn validate(session: &Session) -> Result<()> {
     Ok(())
 }
 pub(crate) fn load(path: &Path) -> Result<Option<Session>> {
-    let file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).context("Cannot read saved workspace"),
-    };
-    let metadata = file.metadata()?;
-    ensure!(metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() },"Saved workspace must be an owned regular file");
-    ensure!(metadata.len() <= MAX_SESSION_BYTES,"Saved workspace is too large");
-    let mut text = String::new(); file.take(MAX_SESSION_BYTES+1).read_to_string(&mut text)?;
-    ensure!(text.len() as u64 <= MAX_SESSION_BYTES,"Saved workspace is too large");
+    let Some(text) = super::state_file::read(path, MAX_SESSION_BYTES).context("Cannot read saved workspace")? else { return Ok(None); };
     let session: Session = toml::from_str(&text).context("Cannot parse saved workspace")?;
     validate(&session)?;
     Ok(Some(session))
@@ -96,31 +83,14 @@ pub(crate) fn save(path: &Path, session: &Session) -> Result<()> {
     validate(session)?;
     let text = toml::to_string_pretty(session)?;
     ensure!(text.len() as u64 <= MAX_SESSION_BYTES,"Saved workspace is too large");
-    let parent = path.parent().context("Saved workspace has no parent directory")?;
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
-    let directory = OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(parent)?;
-    ensure!(directory.metadata()?.uid() == unsafe { libc::geteuid() },"Workspace directory must belong to the current user");
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => ensure!(metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() },"Saved workspace must be an owned regular file"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
-        Err(error) => return Err(error.into()),
-    }
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let temporary = parent.join(format!(".session-{}-{}.tmp",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
-    let result = (|| -> Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary)?;
-        file.write_all(text.as_bytes())?; file.sync_all()?;
-        fs::rename(&temporary,path)?; directory.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() { let _ = fs::remove_file(&temporary); }
-    result.context("Cannot save workspace")
+    super::state_file::write(path, &text).context("Cannot save workspace")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::TestDir;
+    use std::fs;
     #[test]
     fn sessions_round_trip_opaque_paths_and_explicit_visibility() {
         let dir = TestDir::new(); let path = dir.path().join("state/session.toml");

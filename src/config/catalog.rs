@@ -14,6 +14,8 @@ impl GameKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AppId {
     External(usize),
+    DesktopClock,
+    Calendar,
     FileBrowser,
     FileTransfer,
     ImageViewer,
@@ -58,6 +60,8 @@ pub(crate) fn with_starters(mut shortcuts: Vec<Shortcut>) -> Vec<Shortcut> {
 pub(crate) fn applications(shortcuts: &[Shortcut]) -> Vec<Application> {
     let mut apps = vec![
         Application { id: AppId::AiChat, name: "AI Chat".into(), category: "Utility".into() },
+        Application { id: AppId::DesktopClock, name: "Desktop Clock".into(), category: "Utility".into() },
+        Application { id: AppId::Calendar, name: "Calendar".into(), category: "Utility".into() },
         Application { id: AppId::Kanban, name: "Kanban".into(), category: "Utility".into() },
         Application { id: AppId::AsciiPaint, name: "ASCII Paint".into(), category: "Utility".into() },
         Application { id: AppId::FileTransfer, name: "File Transfer".into(), category: "Utility".into() },
@@ -161,7 +165,10 @@ mod tests {
     fn starters_and_categories_are_available_without_shortcuts() {
         let shortcuts = with_starters(vec![]);
         let apps = applications(&shortcuts);
-        assert_eq!(apps.len(), 15);
+        assert_eq!(apps.len(), 17);
+        for name in ["Desktop Clock", "Calendar"] {
+            assert!(apps.iter().any(|app| app.name == name && app.category == "Utility"));
+        }
         assert!(apps.iter().any(|app| app.id == AppId::FileTransfer && app.category == "Utility"));
         assert!(apps.iter().any(|app| app.id == AppId::AsciiPaint && app.name == "ASCII Paint" && app.category == "Utility"));
         assert!(apps.iter().any(|app| app.id == AppId::PdfReader && app.category == "Utility"));

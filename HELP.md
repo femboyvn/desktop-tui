@@ -14,7 +14,7 @@ System, Utility, User, and Games are always present; extra categories
 follow alphabetically. Empty categories show No apps yet.
 
 File Browser, File Transfer, AI Chat, Terminal (sh), System Performance (btm / bottom),
-Image Viewer, PDF Reader, Text editor (nano), Web Browser (Carboxyl), native Music Player, ASCII Paint, Kanban, and the games
+Image Viewer, PDF Reader, Text editor (nano), Web Browser (Carboxyl), native Music Player, ASCII Paint, Kanban, Desktop Clock, Calendar, and the games
 Snake, 2048, and Minesweeper are
 available with an empty shortcut folder. External tools must be installed separately.
 System Performance uses bottom’s default-light theme to match the
@@ -102,6 +102,32 @@ The separate session.toml lives in the application state directory,
 normally ~/.local/state/desktop-tui or $XDG_STATE_HOME/desktop-tui on Linux.
 Sessions accept up to 256 windows and 1 MiB. They are exit snapshots,
 not crash recovery or attachment to surviving processes.
+
+## Desktop Clock and Calendar
+
+Click the panel time for Desktop Clock or the date for Calendar. You can also
+launch either from Application > Utility or from the command palette. Launch
+again to focus the same window. Open both and choose Tilling > Vertical to
+place them side by side.
+
+Clock starts with the Classic analog face. Open the Face dropdown or use Up/Down in the
+selector to choose Classic analog, Minimal analog, Plain digital, or
+Seven-segment digital. Preference > Panel controls 12/24-hour time and seconds.
+The clock follows local time even when another window has focus. Small windows
+show plain time until the chosen face fits again.
+
+Calendar starts on today in Month view. Use the View controls or D/W/M/Y for
+Day, Week, Month, and Year. Previous/Next or Page Up/Page Down moves by one
+day, week, month, or year in the corresponding view. Today or T returns to today.
+Left/Right moves by one day, or by one month in Year. Up/Down in Month moves a
+week. Week and Month start on Monday. Click a date or press Enter to open Day
+and see its day of year and ISO week. In Year, scroll the mini-months or use the
+month list in narrow windows. Click a month or press Enter to open Month.
+
+Today is underlined. The selection is highlighted, and keeps its date when you
+switch views. A calendar following today advances at local midnight. Hiding the
+window preserves the date you are browsing. Desktop-TUI remembers the face and
+view across restarts. A reopened or restored Calendar starts on today.
 
 ## Games
 

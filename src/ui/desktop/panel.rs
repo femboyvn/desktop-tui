@@ -1,31 +1,30 @@
 use crate::config::preferences::{DateFormat, PanelPreferences};
 use crate::platform::linux::{NetworkStatus, StatusSnapshot};
+use appcui::prelude::{appbar, AppBar, Handle};
 use chrono::NaiveDateTime;
-/// Only complete indicators are shown. Clock and connection take precedence on
-/// small screens; no partial date or percentage can be mistaken for a real value.
-pub fn render(
+use std::ops::Range;
+
+// Visual order, compact priority, full text, compact text.
+type Reading = (usize, usize, String, String);
+const CLOCK: usize = 1;
+const DATE: usize = 2;
+
+fn readings(
     settings: &PanelPreferences,
     status: &StatusSnapshot,
     now: NaiveDateTime,
-    width: usize,
     pending: bool,
-) -> String {
+) -> Vec<Reading> {
     // Order is visual order; priority controls which complete readings survive
     // when even the compact panel cannot fit.
-    let mut parts: Vec<(usize, usize, String, String)> = Vec::new();
+    let mut parts = Vec::new();
     if pending {
         parts.push((0, 0, "System pending".into(), "Busy".into()));
     }
     if settings.enabled {
         if settings.show_clock {
-            let format = match (settings.use_24_hour, settings.show_seconds) {
-                (true, false) => "%H:%M",
-                (true, true) => "%H:%M:%S",
-                (false, false) => "%I:%M %p",
-                (false, true) => "%I:%M:%S %p",
-            };
-            let text = now.format(format).to_string();
-            parts.push((1, 1, text.clone(), text));
+            let text = now.format(settings.time_format()).to_string();
+            parts.push((CLOCK, 1, text.clone(), text));
         }
         if settings.show_date {
             let format = match settings.date_format {
@@ -34,7 +33,7 @@ pub fn render(
                 DateFormat::DayMonth => "%d/%m",
             };
             parts.push((
-                2,
+                DATE,
                 3,
                 now.format(format).to_string(),
                 now.format("%d/%m").to_string(),
@@ -122,32 +121,148 @@ pub fn render(
             parts.push((8, 8, full, compact));
         }
     }
-    let available = width.saturating_sub(1);
-    let full = parts
-        .iter()
-        .map(|part| part.2.as_str())
-        .collect::<Vec<_>>()
-        .join(" | ");
-    if full.len() <= available {
-        return if full.is_empty() { full } else { full + " " };
+    parts
+}
+
+#[derive(Default)]
+struct Caption {
+    text: String,
+    clock: Option<Range<usize>>,
+    date: Option<Range<usize>>,
+}
+
+impl Caption {
+    fn segments(&self) -> [&str; 5] {
+        let clock = self.clock.clone().unwrap_or(0..0);
+        let date = self.date.clone().unwrap_or(clock.end..clock.end);
+        [
+            &self.text[..clock.start], &self.text[clock.clone()],
+            &self.text[clock.end..date.start], &self.text[date.clone()], &self.text[date.end..],
+        ]
     }
-    parts.sort_by_key(|part| part.1);
+}
+
+/// Keep complete readings and record the exact cells owned by each button.
+/// Text here is ASCII, including the sanitized interface name.
+fn fit(parts: &[Reading], width: usize, prefix: &str) -> Caption {
+    let available = width.saturating_sub(prefix.len() + 1);
+    let full_width = parts.iter().map(|part| part.2.len()).sum::<usize>()
+        + 3 * parts.len().saturating_sub(1);
     let mut selected = Vec::new();
-    let mut used = 0;
-    for (order, _, _, text) in parts {
-        let length = text.len() + usize::from(!selected.is_empty());
-        if used + length <= available {
-            used += length;
-            selected.push((order, text));
+    let separator = if full_width <= available {
+        selected.extend(parts.iter().map(|part| (part.0, part.2.as_str())));
+        " | "
+    } else {
+        let mut by_priority: Vec<_> = parts.iter().collect();
+        by_priority.sort_by_key(|part| part.1);
+        let mut used = 0;
+        for (order, _, _, text) in by_priority {
+            let length = text.len() + usize::from(!selected.is_empty());
+            if used + length <= available {
+                used += length;
+                selected.push((*order, text.as_str()));
+            }
+        }
+        selected.sort_by_key(|part| part.0);
+        " "
+    };
+
+    let mut caption = Caption { text: prefix.to_owned(), ..Default::default() };
+    for (index, (order, text)) in selected.iter().enumerate() {
+        if index != 0 { caption.text.push_str(separator); }
+        let start = caption.text.len();
+        caption.text.push_str(text);
+        match *order {
+            CLOCK => caption.clock = Some(start..caption.text.len()),
+            DATE => caption.date = Some(start..caption.text.len()),
+            _ => {}
         }
     }
-    selected.sort_by_key(|part| part.0);
-    let text = selected
-        .into_iter()
-        .map(|part| part.1)
-        .collect::<Vec<_>>()
-        .join(" ");
-    if text.is_empty() { text } else { text + " " }
+    if !selected.is_empty() { caption.text.push(' '); }
+    caption
+}
+
+pub(super) struct PanelContent {
+    caption: Caption,
+    tooltip: String,
+    pub grouped_apps: bool,
+}
+
+pub(super) fn content(
+    settings: &PanelPreferences, status: &StatusSnapshot, now: NaiveDateTime, pending: bool,
+    unread: usize, width: usize, app_widths: &[usize],
+) -> PanelContent {
+    let readings = readings(settings, status, now, pending);
+    let activity = if unread > 0 { format!("Activity {unread}") } else { String::new() };
+    let full: Vec<_> = std::iter::once(activity.as_str()).filter(|s| !s.is_empty())
+        .chain(readings.iter().map(|part| part.2.as_str())).collect();
+    let desired = full.iter().map(|s| s.len()).sum::<usize>()
+        + 3 * full.len().saturating_sub(1) + usize::from(!full.is_empty());
+    let layout = bar_layout(width, desired, app_widths);
+    let mut prefix = String::new();
+    if unread > 0 {
+        prefix = format!("{activity} ");
+        if prefix.len() > layout.status_width { prefix = format!("A{unread} "); }
+        if prefix.len() > layout.status_width { prefix.clear(); }
+    }
+    PanelContent {
+        caption: fit(&readings, layout.status_width, &prefix),
+        tooltip: full.join("\n"),
+        grouped_apps: layout.grouped_apps,
+    }
+}
+
+#[derive(Default, Copy, Clone)]
+pub(super) struct PanelItems {
+    before: Handle<appbar::Label>,
+    pub clock: Handle<appbar::Button>,
+    between: Handle<appbar::Label>,
+    pub date: Handle<appbar::Button>,
+    after: Handle<appbar::Label>,
+}
+
+impl PanelItems {
+    pub fn new(bar: &mut AppBar) -> Self {
+        // AppCUI orders right-hand items from the edge inward and uses the
+        // caption width exactly. Keep padding/separators in passive labels.
+        let side = appbar::Side::Right;
+        Self {
+            before: bar.add(appbar::Label::new("", 4, side)),
+            clock: bar.add(appbar::Button::new("", 3, side)),
+            between: bar.add(appbar::Label::new("", 2, side)),
+            date: bar.add(appbar::Button::new("", 1, side)),
+            after: bar.add(appbar::Label::new("", 0, side)),
+        }
+    }
+
+    pub fn request_layout(self, bar: &mut AppBar) {
+        // Resize truncates AppCUI's shown list. Invalidate it even when the
+        // panel is empty so the desktop can regroup or reveal app menus.
+        if let Some(label) = bar.get_mut(self.after) {
+            let caption = label.caption().to_owned();
+            label.set_caption(&caption);
+        }
+    }
+
+    pub fn update(self, bar: &mut AppBar, content: &PanelContent, show: bool) -> bool {
+        let [before, clock, between, date, after] = content.caption.segments();
+        let mut changed = false;
+        for (handle, text) in [(self.before, before), (self.between, between), (self.after, after)] {
+            if let Some(label) = bar.get_mut(handle) {
+                if label.caption() != text { label.set_caption(text); changed = true; }
+                label.set_tooltip(&content.tooltip);
+            }
+            if show && !text.is_empty() { bar.show(handle); }
+        }
+        for (handle, text) in [(self.clock, clock), (self.date, date)] {
+            if let Some(button) = bar.get_mut(handle) {
+                if button.caption() != text { button.set_caption(text); changed = true; }
+                button.set_tooltip(&content.tooltip);
+            }
+            if show && !text.is_empty() { bar.show(handle); }
+        }
+        changed
+    }
 }
 
 fn format_rate(bytes: u64, compact: bool) -> String {
@@ -214,11 +329,11 @@ fn network_caption(status: &NetworkStatus, show_interface: bool) -> String {
     }
 }
 
-pub struct BarLayout {
+struct BarLayout {
     pub status_width: usize,
     pub grouped_apps: bool,
 }
-pub fn bar_layout(width: usize, desired_status: usize, app_widths: &[usize]) -> BarLayout {
+fn bar_layout(width: usize, desired_status: usize, app_widths: &[usize]) -> BarLayout {
     // Desktop + Application + Tilling + separator = 32. AppCUI requires more than five
     // free columns even when every item is placed on the left.
     let available = width.saturating_sub(6);
@@ -238,17 +353,42 @@ pub fn bar_layout(width: usize, desired_status: usize, app_widths: &[usize]) -> 
     }
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::platform::linux::{BatteryStatus, NetworkStatus, StatusSnapshot};
+    fn render(settings: &PanelPreferences, status: &StatusSnapshot, now: NaiveDateTime, width: usize, pending: bool) -> String {
+        fit(&readings(settings, status, now, pending), width, "").text
+    }
     fn now() -> chrono::NaiveDateTime {
         chrono::NaiveDate::from_ymd_opt(2026, 10, 27)
             .unwrap()
             .and_hms_opt(14, 5, 9)
             .unwrap()
+    }
+
+    #[test]
+    fn time_and_date_hit_targets_follow_visible_readings_and_share_full_tooltip() {
+        let mut settings = PanelPreferences {
+            show_battery: false, show_cpu: false, show_ram: false, show_disk: false,
+            show_network_usage: false, ..Default::default()
+        };
+        let status = StatusSnapshot { network: NetworkStatus::Offline, ..Default::default() };
+        let wide = content(&settings, &status, now(), true, 3, 150, &[]);
+        assert_eq!(wide.caption.segments(),
+            ["Activity 3 System pending | ", "14:05", " | ", "Tue 27 Oct", " | Net offline "]);
+        assert_eq!(wide.tooltip, "Activity 3\nSystem pending\n14:05\nTue 27 Oct\nNet offline");
+
+        // At 55 columns the clock and connection outrank the date.
+        let narrow = content(&settings, &status, now(), false, 0, 55, &[]);
+        assert_eq!(narrow.caption.segments(), ["", "14:05", "", "", " Offline "]);
+        assert_eq!(narrow.tooltip, "14:05\nTue 27 Oct\nNet offline");
+        settings.show_clock = false;
+        let date = content(&settings, &status, now(), false, 0, 55, &[]);
+        assert_eq!(date.caption.segments(), ["", "", "", "27/10", " Offline "]);
+        assert_eq!(date.tooltip, "Tue 27 Oct\nNet offline");
+        let tiny = content(&settings, &status, now(), false, 0, 40, &[]);
+        assert_eq!(tiny.caption.segments(), [""; 5]);
     }
 
     #[test]

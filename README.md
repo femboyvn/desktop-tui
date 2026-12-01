@@ -46,7 +46,7 @@ Features:
 - [x] Managed Carboxyl browser launcher and grapheme-aware Unicode terminals
 - [x] Native File Browser, Image Viewer, PDF Reader, Music Player, and ASCII Paint
 - [x] Built-in Snake, 2048, and Minesweeper
-- [x] Clock
+- [x] Desktop Clock with four faces and a browsable Calendar
 - [x] Offline Help and saved desktop/terminal palettes
 - [x] Saved ASCII desktop backgrounds from text files
 - [x] Linux screen lock, shutdown, and restart controls
@@ -265,7 +265,7 @@ visible windows when space is limited; selecting one opens its Focus/Hide/Close
 actions. The status panel remains responsive.
 External windows with additional commands expose them through **App commands...**.
 
-Fifteen starters are available even with an empty shortcut directory:
+Seventeen starters are available even with an empty shortcut directory:
 
 | Category | Application | Executable |
 | --- | --- | --- |
@@ -273,6 +273,8 @@ Fifteen starters are available even with an empty shortcut directory:
 | System | Terminal | `sh` |
 | Utility | System Performance | `btm` ([bottom](https://github.com/ClementTsang/bottom)) |
 | Utility | AI Chat | Native |
+| Utility | Desktop Clock | Native |
+| Utility | Calendar | Native |
 | Utility | File Transfer | Native (FTP, OpenSSH SFTP, legacy SCP) |
 | Utility | Image Viewer | Native |
 | Utility | PDF Reader | Native (Poppler rendering) |
@@ -623,6 +625,40 @@ a worker-backed app creates a fresh worker; results from its previous instance a
 discarded. ASCII Paint saves its own artwork; File Browser file mutations, raster
 image editing, and animation playback are outside this version.
 
+## Desktop Clock and Calendar
+
+Click the panel time to open **Desktop Clock**, or the date to open **Calendar**.
+Both are also available under **Application > Utility** and in the command
+palette. Each opens its own resizable window. Launch it again to focus it,
+including from another workspace. **Tilling > Vertical** places the two windows
+side by side. The sample launcher named **Clock** runs the external `tenki` app.
+
+In Desktop Clock, open the **Face** dropdown or use Up/Down in the selector to choose
+Classic analog, Minimal analog, Plain digital, or Seven-segment digital.
+**Desktop > Preference > Panel** controls 12/24-hour time and seconds. A visible
+clock keeps local time while you use another window. When a face needs more
+space, plain time appears until the window grows.
+
+Calendar opens on today. Click a **View** or use **D/W/M/Y** for Day, Week,
+Month, or Year. **Previous/Next** and **Page Up/Page Down** move by the displayed
+period. **Today** or **T** returns to today.
+
+| Calendar view | Navigation |
+| --- | --- |
+| Day | Left/Right moves one day. The view shows weekday, date, day of year, and ISO week. |
+| Week | Monday through Sunday. Click a date or press Enter on the selection to open Day. |
+| Month | Left/Right moves one day and Up/Down moves one week. Click a date or press Enter to open Day. |
+| Year | Left/Right moves one month. Scroll the mini-months with the wheel. Click a month or press Enter to open Month. Narrow windows show a month list. |
+
+Switching views keeps the selected date. Month and year jumps clamp to the last
+valid day. Underlining marks today and a highlighted selection shows the date
+being browsed. Today advances at local midnight while a browsed date stays
+selected. Hiding and revealing Calendar preserves that position.
+
+The clock face and calendar view are saved in `time-tools.toml` alongside
+`session.toml` in the application state directory. On first use the defaults
+are Classic analog and Month. Reopening or restoring Calendar starts on today.
+
 ## Development
 
 Read [CONTRIBUTE.md](CONTRIBUTE.md) for personal development and project review guidance.
@@ -751,7 +787,7 @@ workspaces share the cat. Its position and nap last until you quit.
 
 **Preference > Panel** configures the top-right status display. Enable or hide the panel, clock, date, Wi-Fi/network status, battery, CPU usage, RAM usage, disk usage, and network download/upload rates. Choose a 12- or 24-hour clock, seconds, a short/ISO/day-month date, and optional network interface names. **Save** applies these options immediately and persists them with the palette and password; Cancel or Escape discards them. Color presets and Reset to Femboy preserve panel settings. Ctrl+Tab cycles all five tabs; Alt+4 opens Panel and Alt+G focuses its date format.
 
-The clock uses the computer's local time. Device and resource readings refresh in the background every three seconds from Linux `/sys` and `/proc`, without extra commands or privileges. Wi-Fi shows an approximate signal percentage when the driver provides it, or `WiFi up`; wired and other routed connections show `Net up`. `Net offline` means no usable local link was detected, and `Net N/A` means status could not be read. Link status does not verify Internet access. The battery is omitted when unavailable, and `+` indicates charging; multiple system batteries use their mean percentage. Device/peripheral batteries are excluded.
+Click the displayed time or date to open Desktop Clock or Calendar. The clock uses the computer's local time. Device and resource readings refresh in the background every three seconds from Linux `/sys` and `/proc`, without extra commands or privileges. Wi-Fi shows an approximate signal percentage when the driver provides it, or `WiFi up`; wired and other routed connections show `Net up`. `Net offline` means no usable local link was detected, and `Net N/A` means status could not be read. Link status does not verify Internet access. The battery is omitted when unavailable, and `+` indicates charging; multiple system batteries use their mean percentage. Device/peripheral batteries are excluded.
 
 CPU shows average busy time across all cores, including system and interrupt work, between samples. RAM usage subtracts `MemAvailable` from total RAM, with a cache-aware fallback on older kernels. Disk shows space usage on `/`, accounting for blocks reserved from ordinary users. Network rates use the active interface shown by the connection indicator, with separate received (Rx) and transmitted (Tx) bytes per second; they are not cumulative totals. CPU and network rates need two valid samples before displaying a value. Missing readings and reset/switched interface counters show N/A instead of fabricated zeroes.
 
