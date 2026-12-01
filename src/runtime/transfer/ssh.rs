@@ -5,7 +5,7 @@ mod process;
 
 pub(crate) use askpass::askpass_if_requested;
 
-use super::{Control, Item, Kind, Protocol, Publication, Remote, Site, open_source, validate_name};
+use super::{Control, Item, Kind, Protocol, Remote, Site, open_destination, open_source, validate_name};
 use anyhow::{Result, bail};
 use askpass::Broker;
 use process::{Driver, Group};

@@ -411,15 +411,21 @@ Drag a marked entry onto an opposite-pane folder and verify the marked group
 arrives there. Drag an unmarked file back to blank space in the other pane and
 compare its contents. Press Escape during a drag and confirm that releasing
 starts no transfer. In a single-pane window use F5 to copy.
+Drop a regular file onto another file with a different name in both directions.
+Compare the bytes at the target name and confirm the original source name was
+not created in the destination. A folder or group drop onto a file must start
+no transfer. Repeat the overwrite using F5 on a same-name file.
 During a throttled multi-file copy, watch the percentage and byte counts advance,
 reset for the next file, and give way to the final status after completion or cancellation.
 Repeat in a narrow window and with a server that omits the file size.
 Create and reopen a saved site, test both copy directions, and compare binary
 file contents. Include a folder with an empty subdirectory, spaces and quotes,
-a same-name file, and unrelated destination files. Exercise Replace, Skip,
-Cancel, bad credentials, host-key prompts, connection loss, hide/show, lock,
-workspace restore, and closing during a transfer. Shrink the window until only
-one pane fits and check that Tab and F5 still select the intended direction.
+a same-name file, and unrelated destination files. Cancel during the second file
+of a throttled batch and confirm that the first file remains complete and the
+second can be partial at its final path. Exercise bad credentials, host-key
+prompts, connection loss, hide/show, lock, workspace restore, and closing during a
+transfer. Shrink the window until only one pane fits and check that Tab and F5
+still select the intended direction.
 
 ## AI Chat regressions
 

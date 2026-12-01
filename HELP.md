@@ -253,13 +253,14 @@ Tab switches between Local and Remote. Arrows and the mouse select entries.
 Enter or double-click opens a folder, Backspace goes up, and Space marks files
 or folders. F5 copies marked entries, or the focused entry, into the opposite
 pane. Upload and Download follow the active pane, including in a narrow window.
-Folders merge. Choose Replace, Skip, or Cancel for a same-name file. Unrelated
+Folders merge and existing files are overwritten without prompting. Unrelated
 files stay in place and recognizable links and special files are skipped.
 
 With both panes visible, hold the left mouse button on a file or folder and
 drag it across. The footer shows the destination. Release over a folder to
-copy into it. The pane header, background, and regular file rows target the
-open directory.
+copy into it. The pane header and background target the open directory.
+Drop one regular file onto another to overwrite that exact file. A folder or
+group needs a directory target.
 Dragging a marked entry copies the marked group. Dragging an unmarked entry
 copies that entry alone. Escape cancels the gesture before you release.
 
@@ -267,10 +268,11 @@ During a copy, the footer shows the filename and how many files have finished.
 The bar and percentage track the current file. If its size is unknown, the byte
 count still updates.
 
-F8 cancels a copy. F2 disconnects. Closing the window cancels current work.
+F8 cancels a copy. Completed files stay in place. The active file can be left
+partial at its destination, and overwritten contents can be lost. F2 disconnects.
+Closing the window cancels current work.
 A hidden or locked window keeps copying until it needs an answer. Return to
-the window for the prompt. F1 shows the complete status, including any staging
-location to inspect after an interrupted upload. Ctrl+R refreshes the active folder.
+the window for the prompt. F1 shows the complete status. Ctrl+R refreshes the active folder.
 Restoring a workspace opens File Transfer disconnected.
 
 ## File Browser

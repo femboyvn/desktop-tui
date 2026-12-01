@@ -473,13 +473,15 @@ entries. **F5** uploads from the local pane or downloads from the remote pane
 into the opposite folder. With both panes visible, you can also drag a file or
 folder across. Drop on a folder to copy into it, or on the pane background to
 copy into the open directory. Drag a marked entry to copy the marked group.
+Drop one regular file onto another to overwrite that exact file, even when
+the names differ. Folders and multiple entries need a directory target.
 The footer shows the current filename and the number
 of files copied. A progress bar shows the percentage and bytes transferred for
 the current file. If the server omits the file size, the byte count still updates.
-Folders merge, including empty folders. At a same-name
-file, choose Replace, Skip, or Cancel. **F8** cancels the batch. Completed files
-remain available. **Ctrl+R** refreshes the active listing and **F1** shows the
-full status. Narrow windows show the active pane.
+Folders merge, including empty folders. Copying overwrites existing files
+without a prompt. **F8** cancels the batch. Completed files stay in place, and the
+active file can be left partial at its destination. **Ctrl+R** refreshes the
+active listing and **F1** shows the full status. Narrow windows show the active pane.
 
 **File Browser** starts in your remembered folder, using your home directory
 initially. Enter an absolute or relative path in the path field and press Enter, or open a directory in the listing.

@@ -57,19 +57,17 @@ pub(crate) struct Login { pub site:Site, pub password:Option<Zeroizing<String>> 
 
 pub(crate) enum Command {
     Connect(Login), Disconnect, List(Side, PathBuf), SaveSites(Vec<Site>),
-    Copy { from: Side, names: Vec<OsString>, into: Option<OsString> },
+    Copy { from: Side, names: Vec<OsString>, target: Option<CopyTarget> },
 }
+pub(crate) enum CopyTarget { Directory(OsString), File(OsString) }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PromptKind { Secret, Text, Conflict }
-pub(crate) enum Answer { Text(Zeroizing<String>), Replace, Skip, Cancel }
+pub(crate) enum PromptKind { Secret, Text }
+pub(crate) enum Answer { Text(Zeroizing<String>), Cancel }
 pub(crate) enum Event {
     Listing(Side, PathBuf, Vec<Item>), Connected(String), Disconnected, Sites(Vec<Site>),
     Status(String), Busy(bool), Prompt { id:u64, message:String, kind:PromptKind },
     Progress(FileProgress), Done(String), Error(String),
 }
-
-#[derive(Debug, PartialEq, Eq)]
-enum Publication { Moved, Linked }
 
 trait Remote {
     // FTP servers may expose links as directories. RFC 3659 Unique facts identify aliases.
@@ -78,9 +76,6 @@ trait Remote {
     fn mkdir(&mut self, path:&Path, ctl:&Control) -> Result<()>;
     fn download(&mut self, remote:&Path, local:&Path, ctl:&Control) -> Result<()>;
     fn upload(&mut self, local:&Path, remote:&Path, ctl:&Control) -> Result<()>;
-    fn publish(&mut self, from:&Path, to:&Path, replace:bool, ctl:&Control) -> Result<Publication>;
-    fn remove(&mut self, path:&Path, ctl:&Control) -> Result<()>;
-    fn rmdir(&mut self, path:&Path, ctl:&Control) -> Result<()>;
 }
 
 fn validate_name(name: &OsStr) -> Result<()> {
@@ -93,6 +88,13 @@ fn validate_name(name: &OsStr) -> Result<()> {
 fn open_source(path: &Path) -> Result<File> {
     let file = File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
     ensure!(file.metadata()?.is_file(), "Source is no longer a regular file");
+    Ok(file)
+}
+
+fn open_destination(path: &Path) -> Result<File> {
+    let file = File::options().write(true).create(true).truncate(false).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    ensure!(file.metadata()?.is_file(), "Destination is no longer a regular file");
     Ok(file)
 }
 
@@ -127,20 +129,14 @@ struct Shared {
     canceled:AtomicBool, closed:AtomicBool, progress:Mutex<Progress>, prompt:Mutex<Interaction>, wake:Condvar,
 }
 #[derive(Clone)]
-struct Control { shared:Arc<Shared>, events:mpsc::Sender<Event>, cleanup_until:Option<std::time::Instant> }
+struct Control { shared:Arc<Shared>, events:mpsc::Sender<Event> }
 impl Control {
     fn new(events:mpsc::Sender<Event>) -> Self {
-        Self { events, cleanup_until:None, shared:Arc::new(Shared { canceled:false.into(),closed:false.into(),progress:Mutex::default(),prompt:Mutex::default(),wake:Condvar::new() }) }
+        Self { events, shared:Arc::new(Shared { canceled:false.into(),closed:false.into(),progress:Mutex::default(),prompt:Mutex::default(),wake:Condvar::new() }) }
     }
     #[cfg(test)]
     fn for_test() -> Self { Self::new(mpsc::channel().0) }
-    fn cleanup(&self) -> Self {
-        let mut control = Self::new(self.events.clone());
-        control.cleanup_until = Some(std::time::Instant::now() + Duration::from_secs(3));
-        control
-    }
     fn check(&self) -> Result<()> {
-        ensure!(self.cleanup_until.is_none_or(|time| std::time::Instant::now() < time), "Cleanup timed out");
         ensure!(!self.shared.canceled.load(Ordering::Acquire) && !self.shared.closed.load(Ordering::Acquire), "Transfer canceled");
         Ok(())
     }
@@ -159,10 +155,9 @@ impl Control {
         }
     }
     fn ask(&self, message:&str, kind:PromptKind) -> Result<Answer> {
-        ensure!(self.cleanup_until.is_none(),"Cleanup requires a new login");
         let mut pending = self.shared.prompt.lock().unwrap();
         self.check()?;
-        ensure!(!pending.waiting, "Another login or copy prompt is pending");
+        ensure!(!pending.waiting, "Another login prompt is pending");
         pending.id += 1; pending.waiting = true; pending.answer = None;
         if self.events.send(Event::Prompt { id:pending.id,message:message.into(),kind }).is_err() {
             pending.waiting = false; bail!("Transfer window closed");
@@ -230,16 +225,16 @@ impl Worker {
                 ctl.emit(Event::Connected(format!("{} — {}", site.host,site.protocol.label())));
                 ctl.emit(Event::Listing(Side::Remote,path,items)); Ok(())
             }
-            Command::Copy { from,names,into } => {
+            Command::Copy { from,names,target } => {
                 let remote = self.remote.as_mut().context("Connect to a site first")?;
                 ensure!(!self.local_path.as_os_str().is_empty(), "Choose a local folder first");
                 ctl.emit(Event::Status("Checking selection…".into()));
-                let result = copy::batch(from,names,into.as_deref(),&self.local_path,&self.remote_path,remote.as_mut(),ctl);
+                let result = copy::batch(from,names,target.as_ref(),&self.local_path,&self.remote_path,remote.as_mut(),ctl);
                 let (side,path) = match from { Side::Remote => (Side::Local,self.local_path.clone()), Side::Local => (Side::Remote,self.remote_path.clone()) };
                 // Do not open another connection or prompt when the user has canceled.
                 if ctl.check().is_err() {
                     let summary = result.unwrap_or_else(|e|format!("{e:#}"));
-                    bail!("{summary} Refresh the destination folder to see completed files.");
+                    bail!("{summary} Refresh the destination folder to see changes.");
                 }
                 let refresh = self.list(side,path,ctl);
                 match (result,refresh) {

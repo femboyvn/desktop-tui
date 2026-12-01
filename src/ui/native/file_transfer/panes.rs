@@ -1,8 +1,8 @@
 use super::{Command, Item, Kind, Side};
-use crate::runtime::transfer::{FileProgress, display_bytes, file_count};
+use crate::runtime::transfer::{CopyTarget, FileProgress, display_bytes, file_count};
 use appcui::prelude::*;
 use std::collections::HashSet;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
@@ -57,7 +57,7 @@ enum Tool { Connection, Sites, Copy, Cancel, Refresh, Details }
 struct ButtonArea { tool: Tool, label: &'static str, x: usize, y: usize }
 
 struct Drag { from: Side, cursor: Option<(i32,i32)> }
-struct DropTarget<'a> { directory: &'a Path, folder: Option<&'a OsStr> }
+struct DropTarget<'a> { directory: &'a Path, entry: Option<&'a Item> }
 
 #[CustomControl(overwrite = OnPaint+OnKeyPressed+OnMouseEvent+OnResize+OnFocus)]
 pub(super) struct Panes {
@@ -134,8 +134,20 @@ impl Panes {
         let (side,_,_) = self.columns().into_iter().find(|&(side,left,width)| side != from && x >= left && x < left+width)?;
         let pane = self.pane(side);
         let entry = y.checked_sub(header+1).and_then(|row| pane.entries.get(pane.first+row));
-        let folder = entry.filter(|item| item.kind == Kind::Directory).map(|item| item.name.as_os_str());
-        Some(DropTarget { directory:pane.path.as_deref()?,folder })
+        if let Some(entry) = entry {
+            match entry.kind {
+                Kind::Directory => {}
+                Kind::Other => return None,
+                Kind::File => {
+                    let source = self.pane(from);
+                    let grabbed = source.entries.get(source.selected)?;
+                    if grabbed.kind != Kind::File || (source.marked.contains(&grabbed.name) && source.marked.len() > 1) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(DropTarget { directory:pane.path.as_deref()?,entry })
     }
     fn finish_drag(&mut self, data: &MouseEventData) {
         let Some(drag) = self.drag.take() else { return; };
@@ -144,7 +156,11 @@ impl Panes {
         let pane = self.pane(drag.from);
         let Some(entry) = pane.entries.get(pane.selected) else { return; };
         let names = if pane.marked.contains(&entry.name) { pane.names() } else { vec![entry.name.clone()] };
-        self.pending = Some(Action::Submit(Command::Copy { from:drag.from,names,into:target.folder.map(OsStr::to_owned) }));
+        let target = target.entry.map(|entry| {
+            if entry.kind == Kind::File { CopyTarget::File(entry.name.clone()) }
+            else { CopyTarget::Directory(entry.name.clone()) }
+        });
+        self.pending = Some(Action::Submit(Command::Copy { from:drag.from,names,target }));
     }
     fn tool(&mut self, tool: Tool) {
         if self.pending.is_some() { return; }
@@ -163,7 +179,7 @@ impl Panes {
                     return;
                 }
                 if names.is_empty() { self.notice("Choose a file or folder to copy.".into(),true); return; }
-                Action::Submit(Command::Copy { from: self.active, names, into: None })
+                Action::Submit(Command::Copy { from: self.active, names, target: None })
             }
             Tool::Refresh => {
                 let Some(path) = &self.pane(self.active).path else { return; };
@@ -279,11 +295,12 @@ impl OnPaint for Panes {
             line(surface,0,height-2,width,hint,theme.text.inactive);
             if let Some(drag) = &self.drag && let Some((x,y)) = drag.cursor {
                 let message = match self.drop_target(drag.from,x,y) {
-                    Some(target) => {
-                        let path = target.folder.map_or_else(||target.directory.to_owned(),|name|target.directory.join(name));
-                        format!("Release to copy into {}",path.display())
-                    }
-                    None => "Drag to the opposite pane to copy · Esc cancels".into(),
+                    Some(DropTarget { directory,entry:Some(entry) }) if entry.kind == Kind::File =>
+                        format!("Release to overwrite {}",directory.join(&entry.name).display()),
+                    Some(DropTarget { directory,entry:Some(entry) }) =>
+                        format!("Release to copy into {}",directory.join(&entry.name).display()),
+                    Some(DropTarget { directory,entry:None }) => format!("Release to copy into {}",directory.display()),
+                    None => "Drop onto a compatible destination · Esc cancels".into(),
                 };
                 line(surface,0,height-1,width,&message,theme.text.enphasized_1);
             } else {
@@ -367,6 +384,7 @@ impl OnMouseEvent for Panes {
 mod tests {
     use super::*;
     use crate::test_support::UI_LOCK;
+    use std::ffi::OsStr;
     use std::sync::{Arc, atomic::{AtomicUsize,Ordering}};
 
     fn item(name: &str, kind: Kind) -> Item { Item { name: name.into(), kind, size: None } }
@@ -398,19 +416,43 @@ mod tests {
         let footer:String = (0..98).map(|x|surface.char(x,20).unwrap().code).collect();
         assert!(footer.contains("Release to copy into /srv/incoming"));
         view.on_mouse_event(&MouseEvent::Released(left(55,row)));
-        let Some(Action::Submit(Command::Copy { from:Side::Local,names,into })) = view.take_action() else { panic!("Expected upload"); };
+        let Some(Action::Submit(Command::Copy { from:Side::Local,names,target })) = view.take_action() else { panic!("Expected upload"); };
         assert_eq!(names,[OsString::from("reports"),OsString::from("notes")]);
-        assert_eq!(into.as_deref(),Some(OsStr::new("incoming")));
+        assert!(matches!(target,Some(CopyTarget::Directory(folder)) if folder == "incoming"));
         view.on_mouse_event(&MouseEvent::Released(left(55,row)));
         assert!(view.take_action().is_none());
 
         // An unmarked source and a drop on blank space work even with other entries marked.
         view.on_mouse_event(&MouseEvent::Pressed(left(3,row+2)));
         view.on_mouse_event(&MouseEvent::Released(left(55,row+5)));
-        assert!(matches!(view.take_action(),Some(Action::Submit(Command::Copy { from:Side::Local,names,into:None })) if names == [OsStr::new("table")]));
+        assert!(matches!(view.take_action(),Some(Action::Submit(Command::Copy { from:Side::Local,names,target:None })) if names == [OsStr::new("table")]));
         view.on_mouse_event(&MouseEvent::Pressed(left(55,row+1)));
         view.on_mouse_event(&MouseEvent::Released(left(3,row)));
-        assert!(matches!(view.take_action(),Some(Action::Submit(Command::Copy { from:Side::Remote,names,into:Some(folder) })) if names == [OsStr::new("result")] && folder == "reports"));
+        assert!(matches!(view.take_action(),Some(Action::Submit(Command::Copy { from:Side::Remote,names,target:Some(CopyTarget::Directory(folder)) })) if names == [OsStr::new("result")] && folder == "reports"));
+        app.run();
+    }
+
+    #[test]
+    fn dropping_one_regular_file_on_another_targets_the_exact_name() {
+        let _lock = UI_LOCK.lock().unwrap();
+        let app = App::debug(100,24,"").build().unwrap();
+        let mut view = panes();
+        view.on_resize(Size::default(),Size::new(98,21));
+        let row = view.header_row() as i32 + 1;
+        view.local.marked.extend([OsString::from("reports"),OsString::from("notes")]);
+        for source in [row,row+1] {
+            view.on_mouse_event(&MouseEvent::Pressed(left(3,source)));
+            view.on_mouse_event(&MouseEvent::Released(left(55,row+1)));
+            assert!(view.take_action().is_none());
+        }
+        view.on_mouse_event(&MouseEvent::Pressed(left(3,row+2)));
+        view.on_mouse_event(&MouseEvent::Drag(left(55,row+1)));
+        let mut surface = Surface::new(98,21);
+        view.on_paint(&mut surface,&Theme::default());
+        let footer:String = (0..98).map(|x|surface.char(x,20).unwrap().code).collect();
+        assert!(footer.contains("Release to overwrite /srv/result"));
+        view.on_mouse_event(&MouseEvent::Released(left(55,row+1)));
+        assert!(matches!(view.take_action(),Some(Action::Submit(Command::Copy { from:Side::Local,names,target:Some(CopyTarget::File(file)) })) if names == [OsStr::new("table")] && file == "result"));
         app.run();
     }
 
@@ -469,7 +511,7 @@ mod tests {
             let handle = self.view;
             let window = self.window; let view = self.window_mut(window).unwrap().control_mut(handle).unwrap();
             assert!(view.has_focus());
-            let Some(Action::Submit(Command::Copy { from,names: paths,into:None })) = view.take_action() else {
+            let Some(Action::Submit(Command::Copy { from,names: paths,target:None })) = view.take_action() else {
                 panic!("No copy command at width {}. Active {:?}, status {}",size.width,view.active,view.status);
             };
             assert_eq!(from,side); assert_eq!(paths,names);

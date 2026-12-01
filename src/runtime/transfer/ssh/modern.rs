@@ -4,7 +4,6 @@ use futures_util::{StreamExt, TryFutureExt};
 use openssh_sftp_client::{Sftp, SftpOptions};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncWriteExt};
 
 // Check wire lengths before the typed client reserves a buffer for a reply.
@@ -84,8 +83,8 @@ impl Remote for Modern {
         let mut file = driver.run(ctl, child, self.sftp.open(remote).err_into())?;
         let opened = driver.run(ctl, child, file.metadata().err_into())?;
         ensure!(opened.file_type().is_some_and(|t| t.is_file()), "Source changed during transfer");
-        let mut dest = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(local)?;
-        ensure!(dest.metadata()?.is_file(), "Invalid download staging file");
+        ctl.check()?;
+        let mut dest = open_destination(local)?;
         dest.set_len(0)?;
         let mut buffer = Default::default();
         let mut total = 0u64;
@@ -111,7 +110,7 @@ impl Remote for Modern {
         let expected = src.metadata()?.len();
         let driver = &self.driver;
         let child = &mut self.child;
-        let mut file = driver.run(ctl, child, self.sftp.options().write(true).create_new(true).open(remote).err_into())?;
+        let mut file = driver.run(ctl, child, self.sftp.create(remote).err_into())?;
         let mut buffer = [0; 64 * 1024];
         let mut total = 0u64;
         loop {
@@ -124,26 +123,5 @@ impl Remote for Modern {
         driver.run(ctl, child, file.close().err_into())?;
         ensure!(expected == total, "Local file size changed during upload");
         Ok(())
-    }
-
-    fn publish(&mut self, from: &Path, to: &Path, replace: bool, ctl: &Control) -> Result<Publication> {
-        let mut fs = self.sftp.fs();
-        if !replace && self.sftp.support_hardlink() {
-            self.driver.run(ctl, &mut self.child, fs.hard_link(from, to).err_into())?;
-            return Ok(Publication::Linked);
-        }
-        // V3 RENAME fails on an existing destination. The client's POSIX
-        // extension instead replaces it, which requires explicit approval.
-        ensure!(replace || !self.sftp.support_posix_rename(), "Server cannot safely publish without replacing an existing file");
-        self.driver.run(ctl, &mut self.child, fs.rename(from, to).err_into())?;
-        Ok(Publication::Moved)
-    }
-
-    fn remove(&mut self, path: &Path, ctl: &Control) -> Result<()> {
-        self.driver.run(ctl, &mut self.child, self.sftp.fs().remove_file(path).err_into())
-    }
-
-    fn rmdir(&mut self, path: &Path, ctl: &Control) -> Result<()> {
-        self.driver.run(ctl, &mut self.child, self.sftp.fs().remove_dir(path).err_into())
     }
 }

@@ -291,11 +291,13 @@ impl Remote for Ftp {
     fn download(&mut self, remote: &Path, local: &Path, ctl: &Control) -> Result<()> {
         ctl.check()?;
         let remote = pathname(remote)?;
-        let mut file = File::options().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(local)?;
-        ensure!(file.metadata()?.is_file(), "Download staging file is no longer a regular file");
-        file.set_len(0)?;
         let mut data = self.command(ctl, |ftp| ftp.retr_as_stream(remote)).map_err(ftp_error)?;
-        let result = copy_stream(&mut data, &mut file, ctl);
+        let result = (|| {
+            ctl.check()?;
+            let mut file = open_destination(local)?;
+            file.set_len(0)?;
+            copy_stream(&mut data, &mut file, ctl)
+        })();
         self.finish(data, result)
     }
 
@@ -306,39 +308,6 @@ impl Remote for Ftp {
         let mut data = self.command(ctl, |ftp| ftp.put_with_stream(remote)).map_err(ftp_error)?;
         let result = copy_stream(&mut file, &mut data, ctl);
         self.finish(data, result)
-    }
-
-    fn publish(&mut self, from: &Path, to: &Path, replace: bool, ctl: &Control) -> Result<Publication> {
-        ctl.check()?;
-        let source = pathname(from)?;
-        let destination = pathname(to)?;
-        if !replace {
-            let name = to.file_name().context("Missing destination name")?;
-            let entries = self.list(to.parent().context("Missing destination directory")?, ctl)?;
-            ensure!(!entries.iter().any(|entry| entry.name == name), "FTP destination already exists");
-            ensure!(self.listing != Listing::List || !name.to_string_lossy().starts_with('.'),
-                "FTP server cannot confirm whether the hidden destination exists");
-        }
-        ctl.check()?;
-        self.command(ctl, |ftp| ftp.custom_command(format!("RNFR {source}"), &[Status::RequestFilePending])).map_err(ftp_error)?;
-        ctl.check()?;
-        match self.command(ctl, |ftp| ftp.custom_command(format!("RNTO {destination}"), &[Status::RequestedFileActionOk, Status::CommandOk])) {
-            Ok(_) => Ok(Publication::Moved),
-            Err(e) if negative_reply(&e) => Err(ftp_error(e).context("FTP server refused rename")),
-            Err(e) => Err(ftp_error(e).context("FTP rename outcome unknown. Reconnect and inspect the destination")),
-        }
-    }
-
-    fn remove(&mut self, path: &Path, ctl: &Control) -> Result<()> {
-        ctl.check()?;
-        let path = pathname(path)?;
-        self.command(ctl, |ftp| ftp.rm(path)).map_err(ftp_error)
-    }
-
-    fn rmdir(&mut self, path: &Path, ctl: &Control) -> Result<()> {
-        ctl.check()?;
-        let path = pathname(path)?;
-        self.command(ctl, |ftp| ftp.rmdir(path)).map_err(ftp_error)
     }
 }
 

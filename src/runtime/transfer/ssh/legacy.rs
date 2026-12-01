@@ -111,16 +111,23 @@ impl Legacy {
         let operand = scp_operand(&self.endpoint.host, remote)?;
         let mut command = self.endpoint.command(true, &self.driver, Some(&self.socket))?;
         command.args(["-o", "ControlMaster=no", "--"]);
+        let mut destination = None;
         let source = if sending {
             let file = open_source(local)?;
             let meta = file.metadata()?;
+            self.metadata(r#"[ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; }"#,
+                &[remote.as_os_str()], 0, ctl)?;
             command.stdin(file).arg("/proc/self/fd/0").arg(&operand);
             Some(meta)
         } else {
             self.metadata(r#"[ ! -L "$1" ] && [ -f "$1" ]"#, &[remote.as_os_str()], 0, ctl)?;
-            let parent = local.parent().context("Missing download staging directory")?;
-            let basename = local.file_name().context("Missing download staging filename")?;
-            command.current_dir(parent).arg(&operand).arg(Path::new(".").join(basename));
+            let file = open_destination(local)?;
+            let inherited = file.try_clone()?;
+            ctl.check()?;
+            file.set_len(0)?;
+            // Keep the exact file open across scp's local destination lookup.
+            command.stdin(inherited).arg(&operand).arg("/proc/self/fd/0");
+            destination = Some(file);
             None
         };
         let mut group = Group::spawn(command)?;
@@ -128,13 +135,16 @@ impl Legacy {
         self.driver.wait(ctl, &mut group, |pid| {
             let position = match &source {
                 Some(meta) => scp_read_position(pid, meta).unwrap_or(sent).min(meta.len()),
-                None => std::fs::metadata(local)?.len(),
+                None => destination.as_ref().context("Missing SCP destination")?.metadata()?.len(),
             };
             let change = position.saturating_sub(sent);
             if change > 0 { ctl.progress(change); sent = position; }
             Ok(change != 0)
         })?;
-        let total = match source { Some(meta) => meta.len(), None => std::fs::metadata(local)?.len() };
+        let total = match source {
+            Some(meta) => meta.len(),
+            None => destination.context("Missing SCP destination")?.metadata()?.len(),
+        };
         ctl.progress(total.saturating_sub(sent));
         Ok(())
     }
@@ -188,24 +198,6 @@ impl Remote for Legacy {
     }
     fn upload(&mut self, local: &Path, remote: &Path, ctl: &Control) -> Result<()> {
         self.copy(local, remote, true, ctl)
-    }
-    fn publish(&mut self, from: &Path, to: &Path, replace: bool, ctl: &Control) -> Result<Publication> {
-        ensure!(from.file_name() == to.file_name(), "Staged and destination filenames differ");
-        // Target the parent so a newly appearing directory named like the
-        // destination cannot absorb the file as an extra path component.
-        let parent = to.parent().context("Missing publication directory")?;
-        let (script, outcome) = if replace { (r#"mv -f "$1" "$2""#, Publication::Moved) }
-            else { (r#"ln "$1" "$2""#, Publication::Linked) };
-        self.metadata(script, &[from.as_os_str(), parent.as_os_str()], 0, ctl)?;
-        Ok(outcome)
-    }
-    fn remove(&mut self, path: &Path, ctl: &Control) -> Result<()> {
-        self.metadata(r#"rm "$1""#, &[path.as_os_str()], 0, ctl)?;
-        Ok(())
-    }
-    fn rmdir(&mut self, path: &Path, ctl: &Control) -> Result<()> {
-        self.metadata(r#"rmdir "$1""#, &[path.as_os_str()], 0, ctl)?;
-        Ok(())
     }
 }
 

@@ -341,9 +341,8 @@ starts disconnected.
 
 Open the source folder in one pane and the destination folder in the other,
 then use **Tab**, **Space**, and **F5** to select a direction, mark items, and copy.
-When an FTP session drops during final rename, reconnect and inspect the
-destination before retrying. FTP has no portable rename operation that can
-atomically refuse a destination created by another writer.
+Copies overwrite existing files without prompting. After a cancellation or
+connection loss, inspect the destination before using the active file or retrying.
 
 ## Use AI Chat
 

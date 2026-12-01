@@ -34,37 +34,27 @@ exec sh -c "$last"
 fn round_trip(mut remote: Box<dyn Remote>, root: &Path, local: &Path, ctl: &Control) {
     let name = std::ffi::OsString::from_vec(b"odd ' [brackets] ? $ \\ \xff file".to_vec());
     let target = root.join(&name);
-    let stage = root.join(".staging");
-    let data = stage.join(&name);
+    let folder = root.join("folder");
     let source = local.join("local !.source");
     let bytes: Vec<u8> = (0..262153).map(|n| (n % 251) as u8).collect();
     fs::write(&source, &bytes).unwrap();
-    remote.mkdir(&stage, ctl).unwrap();
-    assert_eq!(fs::metadata(&stage).unwrap().permissions().mode() & 0o777, 0o700);
-    remote.upload(&source, &data, ctl).unwrap();
-    assert_eq!(remote.publish(&data, &target, false, ctl).unwrap(), Publication::Linked);
-    assert_eq!(fs::read(&data).unwrap(), bytes);
-    remote.remove(&data, ctl).unwrap();
+    remote.mkdir(&folder, ctl).unwrap();
+    assert_eq!(fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+    remote.upload(&source, &target, ctl).unwrap();
     assert_eq!(fs::read(&target).unwrap(), bytes);
     let dest = local.join("download");
-    fs::write(&dest, []).unwrap();
     remote.download(&target, &dest, ctl).unwrap();
-    assert_eq!(fs::read(dest).unwrap(), bytes);
+    assert_eq!(fs::read(&dest).unwrap(), bytes);
     fs::write(&source, b"replacement").unwrap();
-    remote.upload(&source, &data, ctl).unwrap();
-    assert!(remote.publish(&data, &target, false, ctl).is_err());
-    assert_eq!(fs::read(&data).unwrap(), b"replacement");
-    assert_eq!(fs::read(&target).unwrap(), bytes);
-    assert_eq!(remote.publish(&data, &target, true, ctl).unwrap(), Publication::Moved);
-    assert!(!data.exists());
+    remote.upload(&source, &target, ctl).unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"replacement");
+    remote.download(&target, &dest, ctl).unwrap();
+    assert_eq!(fs::read(&dest).unwrap(), b"replacement");
     std::os::unix::fs::symlink(&target, root.join("link")).unwrap();
     let listing = remote.list(root, ctl).unwrap();
     assert!(listing.iter().any(|e| e.name == name && e.kind == Kind::File && e.size == Some(11)));
     assert!(listing.iter().any(|e| e.name == "link" && e.kind == Kind::Other));
-    assert!(listing.iter().any(|e| e.name == ".staging" && e.kind == Kind::Directory));
-    remote.remove(&target, ctl).unwrap();
-    remote.rmdir(&stage, ctl).unwrap();
+    assert!(listing.iter().any(|e| e.name == "folder" && e.kind == Kind::Directory));
 }
 
 #[test]

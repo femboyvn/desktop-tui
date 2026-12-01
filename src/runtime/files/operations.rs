@@ -251,15 +251,6 @@ fn publish(staged: &Path, destination: &Path, expected: Option<&Fingerprint>, co
     publish_checked(staged,destination,expected,||control.check())
 }
 
-/// Publish a staged regular file using the same identity and recovery checks as local copies.
-pub(crate) fn publish_download(staged:&Path, destination:&Path, original:Option<&std::fs::Metadata>,
-                               check:impl Fn() -> anyhow::Result<()>) -> anyhow::Result<()> {
-    let expected = original.map(Fingerprint::of);
-    if let Some(backup) = publish_checked(staged,destination,expected.as_ref(),check)? {
-        std::fs::remove_file(&backup).with_context(|| format!("Download published. Previous destination retained at {}",recovery_path(&backup).display()))?;
-    }
-    Ok(())
-}
 fn publish_checked(staged:&Path,destination:&Path,expected:Option<&Fingerprint>,check:impl Fn() -> anyhow::Result<()>) -> anyhow::Result<Option<PathBuf>> {
     check()?;
     ensure!(maybe_fingerprint(destination)?.as_ref() == expected,"Destination changed; transfer stopped");

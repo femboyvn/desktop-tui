@@ -244,31 +244,27 @@ pub(super) fn show_status(message: &str) {
 
 #[ModalWindow(response = Answer, events = ButtonEvents+WindowEvents)]
 struct TransferPrompt {
-    secret: Handle<SecretInput>, text: Handle<TextField>, submit: Handle<Button>, skip: Handle<Button>,
+    secret: Handle<SecretInput>, text: Handle<TextField>, submit: Handle<Button>,
 }
 impl TransferPrompt {
     fn new(message: &str, kind: PromptKind) -> Self {
-        let title = match kind { PromptKind::Secret => "File Transfer — Authentication", PromptKind::Text => "File Transfer — Connection prompt",
-            PromptKind::Conflict => "File Transfer — Destination exists" };
+        let title = match kind { PromptKind::Secret => "File Transfer — Authentication", PromptKind::Text => "File Transfer — Connection prompt" };
         let mut dialog = Self {
             base: ModalWindow::new(title,layout!("a:c,w:90%,h:90%"),window::Flags::Sizeable),
-            secret: Handle::None, text: Handle::None, submit: Handle::None, skip: Handle::None,
+            secret: Handle::None, text: Handle::None, submit: Handle::None,
         };
         dialog.set_size_bounds(1,1,88,18);
         let message = TextArea::new(message,layout!("l:1,r:1,t:0,b:5"),textarea::Flags::ReadOnly | textarea::Flags::ScrollBars);
         dialog.add(message);
-        let cancel = dialog.add(Button::new("&Cancel",layout!("r:1,b:0,w:9")));
+        dialog.add(Button::new("&Cancel",layout!("r:1,b:0,w:9")));
         match kind {
             PromptKind::Secret => dialog.secret = dialog.add(SecretInput::new(layout!("l:1,r:1,b:3,h:1"))),
             PromptKind::Text => dialog.text = dialog.add(TextField::new("",layout!("l:1,r:1,b:3,h:1"),textfield::Flags::None)),
-            PromptKind::Conflict => dialog.skip = dialog.add(Button::new("&Skip",layout!("l:1,b:2,w:10"))),
         }
-        let submit = if matches!(kind,PromptKind::Conflict) { "&Replace" } else { "&Send" };
-        dialog.submit = dialog.add(Button::new(submit,layout!("l:1,b:0,w:11")));
+        dialog.submit = dialog.add(Button::new("&Send",layout!("l:1,b:0,w:11")));
         match kind {
             PromptKind::Secret => dialog.base.request_focus_for_control(dialog.secret),
             PromptKind::Text => dialog.base.request_focus_for_control(dialog.text),
-            PromptKind::Conflict => dialog.base.request_focus_for_control(cancel),
         }
         dialog
     }
@@ -278,19 +274,19 @@ impl TransferPrompt {
             Answer::Text(std::mem::take(&mut input.value))
         } else if let Some(input) = self.control(self.text) {
             Answer::Text(Zeroizing::new(input.text().to_owned()))
-        } else { Answer::Replace };
+        } else { return; };
         self.exit_with(answer);
     }
 }
 impl ButtonEvents for TransferPrompt {
     fn on_pressed(&mut self, handle: Handle<Button>) -> EventProcessStatus {
-        if handle == self.submit { self.submit(); } else if handle == self.skip { self.exit_with(Answer::Skip); } else { self.exit(); }
+        if handle == self.submit { self.submit(); } else { self.exit(); }
         EventProcessStatus::Processed
     }
 }
 impl WindowEvents for TransferPrompt {
     fn on_accept(&mut self) {
-        if !self.secret.is_none() || !self.text.is_none() { self.submit(); }
+        self.submit();
     }
 }
 pub(super) fn prompt(message: &str, kind: PromptKind) -> Answer {
@@ -382,14 +378,11 @@ mod tests {
         for (kind,script,expected) in [
             (PromptKind::Secret,"Key.TypeText('fixture-only')\nKey.Pressed(Enter)","fixture-only"),
             (PromptKind::Text,"Key.TypeText('no')\nKey.Pressed(Enter)","no"),
-            (PromptKind::Conflict,"Key.Pressed(Alt+S)","skip"),
-            (PromptKind::Conflict,"Key.Pressed(Escape)","cancel"),
-            (PromptKind::Conflict,"Key.Pressed(Enter)","cancel"),
-            (PromptKind::Conflict,"Key.Pressed(Alt+R)","replace"),
+            (PromptKind::Secret,"Key.Pressed(Escape)","cancel"),
         ] {
             let app = App::debug(80,24,&format!("{script}\nPaint.Enable(false)\nPaint.Enable(false)\nKey.Pressed(Escape)")).build().unwrap();
             let answer = prompt("Fixture prompt",kind);
-            let actual = match &answer { Answer::Text(value) => value.as_str(), Answer::Skip => "skip", Answer::Replace => "replace", Answer::Cancel => "cancel" };
+            let actual = match &answer { Answer::Text(value) => value.as_str(), Answer::Cancel => "cancel" };
             assert_eq!(actual,expected); app.run();
         }
     }

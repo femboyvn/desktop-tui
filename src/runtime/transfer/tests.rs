@@ -7,12 +7,6 @@ impl Remote for LocalFixture {
     fn mkdir(&mut self,path:&Path,_:&Control) -> Result<()> { Ok(fs::create_dir(path)?) }
     fn download(&mut self,remote:&Path,local:&Path,_:&Control) -> Result<()> { fs::copy(remote,local)?; Ok(()) }
     fn upload(&mut self,local:&Path,remote:&Path,_:&Control) -> Result<()> { fs::copy(local,remote)?; Ok(()) }
-    fn publish(&mut self,from:&Path,to:&Path,replace:bool,_:&Control) -> Result<Publication> {
-        ensure!(replace || !to.exists(),"Unexpected overwrite");
-        fs::rename(from,to)?; Ok(Publication::Moved)
-    }
-    fn remove(&mut self,path:&Path,_:&Control) -> Result<()> { Ok(fs::remove_file(path)?) }
-    fn rmdir(&mut self,path:&Path,_:&Control) -> Result<()> { Ok(fs::remove_dir(path)?) }
 }
 pub(super) fn round_trip(remote:&mut dyn Remote, root:&Path, ctl:&Control) -> Result<()> {
     let local = tempfile::tempdir()?; let target = tempfile::tempdir()?;
@@ -52,7 +46,7 @@ fn drop_copies_into_child_folders_and_rejects_stale_destinations() {
     for (side,source,dest) in [(Side::Local,local.path(),remote.path()),(Side::Remote,remote.path(),local.path())] {
         fs::create_dir(dest.join("inbox")).unwrap();
         fs::write(source.join("data"),[0,255,7]).unwrap();
-        let copy_to = |folder:&str| copy::batch(side,vec!["data".into()],Some(OsStr::new(folder)),local.path(),remote.path(),&mut LocalFixture,&ctl);
+        let copy_to = |folder:&str| copy::batch(side,vec!["data".into()],Some(&CopyTarget::Directory(folder.into())),local.path(),remote.path(),&mut LocalFixture,&ctl);
         copy_to("inbox").unwrap();
         assert_eq!(fs::read(dest.join("inbox/data")).unwrap(),[0,255,7]);
         assert!(!dest.join("data").exists());
@@ -67,7 +61,7 @@ fn drop_copies_into_child_folders_and_rejects_stale_destinations() {
     }
 }
 #[test]
-fn merges_respect_conflict_answer_and_skip_symlinks() {
+fn merges_overwrite_regular_files_and_skip_symlinks() {
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().join("local"); let remote = dir.path().join("remote");
     for root in [&local,&remote] {fs::create_dir_all(root.join("folder")).unwrap();}
@@ -75,31 +69,31 @@ fn merges_respect_conflict_answer_and_skip_symlinks() {
     fs::write(remote.join("folder/unrelated"),"keep").unwrap();
     fs::write(local.join("folder/data"),"new").unwrap();
     std::os::unix::fs::symlink("/dev/null",local.join("folder/link")).unwrap();
-    for (answer,expected) in [(Answer::Skip,"old"),(Answer::Replace,"new")] {
-        let (send,rx) = mpsc::channel();
-        let ctl = Control::new(send);
-        std::thread::scope(|scope| {
-            let job = scope.spawn(||copy::batch(Side::Local,vec!["folder".into()],None,&local,&remote,&mut LocalFixture,&ctl));
-            assert!(matches!(rx.recv_timeout(Duration::from_secs(3)).unwrap(),Event::Prompt {kind:PromptKind::Conflict,..}));
-            ctl.shared.prompt.lock().unwrap().answer = Some(answer); ctl.shared.wake.notify_all();
-            assert!(job.join().unwrap().is_ok());
-        });
-        assert_eq!(fs::read_to_string(remote.join("folder/data")).unwrap(),expected);
-        assert_eq!(fs::read_to_string(remote.join("folder/unrelated")).unwrap(),"keep");
-        assert!(fs::symlink_metadata(remote.join("folder/link")).is_err());
-    }
+    let ctl = Control::for_test();
+    copy::batch(Side::Local,vec!["folder".into()],None,&local,&remote,&mut LocalFixture,&ctl).unwrap();
+    assert_eq!(fs::read_to_string(remote.join("folder/data")).unwrap(),"new");
+    assert_eq!(fs::read_to_string(remote.join("folder/unrelated")).unwrap(),"keep");
+    assert!(fs::symlink_metadata(remote.join("folder/link")).is_err());
 }
 #[test]
-fn cancellation_while_waiting_preserves_the_destination() {
-    let dir = tempfile::tempdir().unwrap(); let remote = dir.path().join("remote"); fs::create_dir(&remote).unwrap();
-    fs::write(remote.join("data"),"old").unwrap(); fs::write(dir.path().join("data"),"new").unwrap();
-    let (send,rx) = mpsc::channel(); let ctl = Control::new(send);
-    std::thread::scope(|scope| {
-        let copy = scope.spawn(|| copy::batch(Side::Local,vec!["data".into()],None,dir.path(),&remote,&mut LocalFixture,&ctl));
-        assert!(matches!(rx.recv_timeout(Duration::from_secs(3)).unwrap(),Event::Prompt{..}));
-        ctl.cancel(); assert!(copy.join().unwrap().unwrap_err().to_string().contains("canceled"));
-    });
-    assert_eq!(fs::read_to_string(remote.join("data")).unwrap(),"old");
+fn exact_file_target_overwrites_under_a_different_name_in_both_directions() {
+    let local = tempfile::tempdir().unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    for (side,source,dest) in [(Side::Local,local.path(),remote.path()),(Side::Remote,remote.path(),local.path())] {
+        fs::create_dir(source.join("folder")).unwrap();
+        fs::write(source.join("input"),b"new").unwrap();
+        fs::write(dest.join("output"),b"old content").unwrap();
+        let target = CopyTarget::File("output".into());
+        let copy = |names| copy::batch(side,names,Some(&target),local.path(),remote.path(),&mut LocalFixture,&Control::for_test());
+        assert!(copy(vec!["input".into(),"folder".into()]).is_err());
+        assert!(copy(vec!["folder".into()]).is_err());
+        assert_eq!(fs::read(dest.join("output")).unwrap(),b"old content");
+        copy(vec!["input".into()]).unwrap();
+        assert_eq!(fs::read(dest.join("output")).unwrap(),b"new");
+        assert_eq!(fs::read(source.join("input")).unwrap(),b"new");
+        assert!(!dest.join("input").exists());
+        fs::remove_file(source.join("input")).unwrap();
+    }
 }
 #[test]
 fn remote_names_must_be_single_components() {
