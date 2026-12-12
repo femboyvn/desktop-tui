@@ -94,8 +94,10 @@ configuration/tool availability with a meaningful exit status.
 | [src/ui/native/ascii_paint.rs](src/ui/native/ascii_paint.rs) | Paint canvas input/rendering, brush/dimensions dialogs, file actions, and unsaved-action guard. |
 | [src/runtime/pdf.rs](src/runtime/pdf.rs) | Bounded anonymous PDF snapshots, Poppler metadata/page rendering, cancellation, timeouts, and helper reaping after the event loop. |
 | [src/ui/native/](src/ui/native/) | Native Image Viewer, PDF Reader, File Browser, Music Player, ASCII Paint, Kanban, and game windows and controls. |
-| [src/ui/native/clock.rs](src/ui/native/clock.rs), [src/ui/native/calendar.rs](src/ui/native/calendar.rs) | Resizable clock faces and Monday-first calendar views. The desktop timer and visibility transitions sample local time. |
-| [src/config/time_tools.rs](src/config/time_tools.rs), [src/config/state_file.rs](src/config/state_file.rs) | Desktop-owned face and view choices, coalesced background saves, and bounded reads and atomic writes shared with workspace snapshots. |
+| [src/ui/native/clock.rs](src/ui/native/clock.rs), [clock/digital.rs](src/ui/native/clock/digital.rs), [clock/pride.rs](src/ui/native/clock/pride.rs) | Resizable analog and digital faces including Flip, Binary, Word and rainbow Pride clocks. The desktop timer and visibility transitions sample local time. |
+| [src/ui/native/calendar.rs](src/ui/native/calendar.rs), [calendar/quarter.rs](src/ui/native/calendar/quarter.rs), [calendar/systems.rs](src/ui/native/calendar/systems.rs) | Monday-first views from Day to Decade with an independent secondary calendar. Clipped labels drive painting and mouse input for both parts of each date. |
+| [src/runtime/calendar.rs](src/runtime/calendar.rs) | Offline date conversions. `calendrical_calculations` provides fixed-zone lunisolar years, Hebrew year information and civil Hijri arithmetic. Moon phases share Vietnamese month starts and use `astro` for quarter and full moon times. Each window caches up to twelve lunisolar years. |
+| [src/config/time_tools.rs](src/config/time_tools.rs), [src/config/state_file.rs](src/config/state_file.rs) | Desktop-owned face, view and date system choices, coalesced background saves, and bounded reads and atomic writes shared with workspace snapshots. |
 | [src/ui/native/games.rs](src/ui/native/games.rs), [src/ui/native/games/](src/ui/native/games/) | Shared game window/input/rendering and bounded Snake, 2048, and Minesweeper rules. |
 | [src/config/shortcuts.rs](src/config/shortcuts.rs) | Serde types generated through `nestify::nest!`; `parse_shortcut_dir` loads exact .toml files deterministically, validates unique names/identities, retains source paths and resolves launcher directories. |
 | [src/ui/desktop/view.rs](src/ui/desktop/view.rs) | `MyDesktop`, app-bar menus, shortcut-to-window handles, launch/show/hide/close commands, arrangement, preferences/locking integration, and panel updates. |
@@ -234,7 +236,7 @@ The complete user example lives in [README.md](README.md). Source definitions in
   by native identity or external stable launcher ID, independently of menu slots.
 - Workspace, clock/calendar, and browser state use
   `ProjectDirs::state_dir().unwrap_or(data_local_dir())`: `session.toml` for
-  windows, `time-tools.toml` for clock face and calendar view, and `state/browser.toml` for browser settings. On Linux this is normally
+  windows, `time-tools.toml` for clock face, calendar view and date system, and `state/browser.toml` for browser settings. On Linux this is normally
   `$XDG_STATE_HOME/desktop-tui` or `~/.local/state/desktop-tui`.
 
 ## Current boundaries to understand before changing code

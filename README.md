@@ -46,7 +46,7 @@ Features:
 - [x] Managed Carboxyl browser launcher and grapheme-aware Unicode terminals
 - [x] Native File Browser, Image Viewer, PDF Reader, Music Player, and ASCII Paint
 - [x] Built-in Snake, 2048, and Minesweeper
-- [x] Desktop Clock with four faces and a browsable Calendar
+- [x] Desktop Clock with nine faces and a Calendar with seven views, lunar dates and moon phases
 - [x] Offline Help and saved desktop/terminal palettes
 - [x] Saved ASCII desktop backgrounds from text files
 - [x] Linux screen lock, shutdown, and restart controls
@@ -633,31 +633,82 @@ palette. Each opens its own resizable window. Launch it again to focus it,
 including from another workspace. **Tilling > Vertical** places the two windows
 side by side. The sample launcher named **Clock** runs the external `tenki` app.
 
-In Desktop Clock, open the **Face** dropdown or use Up/Down in the selector to choose
-Classic analog, Minimal analog, Plain digital, or Seven-segment digital.
-**Desktop > Preference > Panel** controls 12/24-hour time and seconds. A visible
-clock keeps local time while you use another window. When a face needs more
-space, plain time appears until the window grows.
+Open the **Face** dropdown or use Up/Down in the selector to change the clock.
+**Desktop > Preference > Panel** controls 12/24-hour time and seconds. The clock
+keeps local time while you use another window. When a face needs more space,
+plain time appears until the window grows.
 
-Calendar opens on today. Click a **View** or use **D/W/M/Y** for Day, Week,
-Month, or Year. **Previous/Next** and **Page Up/Page Down** move by the displayed
-period. **Today** or **T** returns to today.
-
-| Calendar view | Navigation |
+| Clock face | Display |
 | --- | --- |
-| Day | Left/Right moves one day. The view shows weekday, date, day of year, and ISO week. |
-| Week | Monday through Sunday. Click a date or press Enter on the selection to open Day. |
-| Month | Left/Right moves one day and Up/Down moves one week. Click a date or press Enter to open Day. |
-| Year | Left/Right moves one month. Scroll the mini-months with the wheel. Click a month or press Enter to open Month. Narrow windows show a month list. |
+| Classic analog, Minimal analog, Roman analog | A dial with numbers, ticks, or Roman numerals. |
+| Plain digital, Seven-segment digital | A single line of time or large digits. |
+| Flip clock | Separate two-digit cards for hours, minutes, and optional seconds. |
+| Binary clock | Each column encodes one digit. Add the weights of the filled circles (8, 4, 2, 1) or read the digits below. |
+| Word clock | The exact time in English, with a separate line for seconds when enabled. |
+| Pride digital (large) | Big digits with six horizontal rainbow stripes on a dark dial. Maximize the window to enlarge the time or hide seconds for wider digits. |
 
-Switching views keeps the selected date. Month and year jumps clamp to the last
-valid day. Underlining marks today and a highlighted selection shows the date
+Calendar opens on today. Click a view, use its key below, or press **V** to cycle
+through the views. **Previous/Next** and **Page Up/Page Down** move by the displayed
+period. **Today** or **T** returns to today. Weeks start on Monday. Scroll with
+the mouse wheel when a view is taller than the window.
+
+| Calendar view | Key | Navigation |
+| --- | --- | --- |
+| Day | **D** | Left/Right moves one day. The view shows weekday, date, day of year, and ISO week. |
+| Week | **W** | Left/Right moves one day. Click a date or press Enter to open Day. |
+| Fortnight | **F** | Two consecutive weeks appear side by side or stacked. Up/Down moves one day and Left/Right moves one week. Click a date or press Enter to open Day. |
+| Month | **M** | Left/Right moves one day and Up/Down moves one week. Click a date or press Enter to open Day. |
+| Quarter | **Q** | Three months share a grid of ISO weeks. Left/Right moves one month and Up/Down moves one quarter. Click a date to open Day, or click a month name or press Enter to open Month. |
+| Year | **Y** | Left/Right moves one month and Up/Down moves one row. Click a month or press Enter to open Month. |
+| Decade | **X** | Left/Right moves one year and Up/Down moves one row. Click a year or press Enter to open Year. With room, each year shows its day count or the matching date in the second calendar. |
+
+Narrow windows use a month list for Quarter and Year. Switching views keeps
+the selected date. Month and year jumps clamp to the last valid day.
+Underlining marks today and a highlighted selection shows the date
 being browsed. Today advances at local midnight while a browsed date stays
 selected. Hiding and revealing Calendar preserves that position.
 
-The clock face and calendar view are saved in `time-tools.toml` alongside
-`session.toml` in the application state directory. On first use the defaults
-are Classic analog and Month. Reopening or restoring Calendar starts on today.
+### Lunar dates and moon phases
+
+Click a system at the bottom of Calendar, press **S** to cycle, or use a key
+below. The selected system works in **all seven views**. Navigation stays on
+the Gregorian calendar. Switching systems keeps the same selected date.
+
+| Key | System | Reading alongside the Gregorian date |
+| --- | --- | --- |
+| **G** | Gregorian | Show Gregorian dates alone. |
+| **L** | Vietnamese (VN) | Vietnamese lunar dates at UTC+7. |
+| **C** | Chinese (CN) | Chinese lunar dates at UTC+8. |
+| **J** | Japanese (JP) | Modern calculation of the traditional Japanese calendar (kyūreki) at UTC+9. |
+| **H** | Civil Hijri | Tabular Islamic calendar with the Friday epoch. Local moon sightings can give different dates. |
+| **B** | Hebrew | Hebrew year and named month, including Adar I and Adar II in leap years. Numeric months count from Tishrei. |
+| **P** | Moon | Phase for the whole day at UTC+7. |
+
+In a grid, **25/01** pairs Gregorian day 25 with day 1 in the second calendar.
+Narrow grids place the second reading underneath. Click either part to open
+the same day, or the same month in Year. Wider grids highlight month starts
+and the four principal moon phases. The selected date shows the full reading
+when space allows. Numeric readings use day/month/year. **L** after a
+short date marks a leap month. In a compact month list or Decade, each entry
+uses the selected day, clamped to the end of the month if necessary.
+
+Moon codes are **NM** (new), **1Q** (first quarter), **FM** (full) and **3Q**
+(last quarter). **C** means crescent and **G** means gibbous, with **+** for
+waxing and **-** for waning.
+
+Calculations work offline. East Asian lunar dates and phases cover 1901–2100
+using fixed modern time zones. Historical rules can differ. A new moon or
+solar term near midnight can move a date by one day, as the
+[Hong Kong Observatory explains](https://www.weather.gov.hk/en/gts/time/conversion.htm).
+For [Japan's 2033 leap-month ambiguity](https://www.nao.ac.jp/news/blog/2023/20230829-koyomi.html),
+the calculation repeats the eleventh month.
+Hebrew and Hijri readings use the daytime date with no sunset adjustment.
+Hebrew supports Gregorian years 1–9999 and civil Hijri starts on 622-07-19
+and runs through 9999. Outside a system's range the Gregorian date remains usable.
+
+The clock face, view, and date system are saved in `time-tools.toml` alongside
+`session.toml` in the application state directory. The defaults are Classic
+analog and Gregorian Month. Reopening or restoring Calendar starts on today.
 
 ## Development
 

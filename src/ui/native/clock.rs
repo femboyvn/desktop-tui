@@ -5,11 +5,19 @@ use chrono::{NaiveDateTime, NaiveTime, Timelike};
 use std::f64::consts::TAU;
 use std::rc::Rc;
 
-const FACES: [(ClockFace, &str); 4] = [
+mod digital;
+mod pride;
+
+const FACES: [(ClockFace, &str); 9] = [
     (ClockFace::Classic, "Classic analog"),
     (ClockFace::Minimal, "Minimal analog"),
     (ClockFace::Plain, "Plain digital"),
     (ClockFace::SevenSegment, "Seven-segment digital"),
+    (ClockFace::Roman, "Roman analog"),
+    (ClockFace::Flip, "Flip clock"),
+    (ClockFace::Binary, "Binary clock"),
+    (ClockFace::Words, "Word clock"),
+    (ClockFace::Pride, "Pride digital (large)"),
 ];
 
 struct Reading {
@@ -31,12 +39,24 @@ impl Reading {
     fn paint(&self, surface: &mut Surface, size: Size, theme: &Theme, face: ClockFace) {
         surface.clear(Character::with_attributes(' ', theme.window.normal));
         if size.width == 0 || size.height == 0 { return; }
-        if matches!(face, ClockFace::Classic | ClockFace::Minimal) && let Some(dial) = Dial::fit(size) {
+        if matches!(face, ClockFace::Classic | ClockFace::Minimal | ClockFace::Roman) && let Some(dial) = Dial::fit(size) {
             dial.paint(surface, theme, self, face);
             return;
         }
         let text = self.time.format(self.format).to_string();
-        if face == ClockFace::SevenSegment && paint_segments(surface, size, theme, &text) { return; }
+        let (time, suffix) = text.split_once(' ').unwrap_or((&text, ""));
+        let hour = if suffix.is_empty() { self.time.hour() } else { self.time.hour12().1 };
+        let parts = [hour, self.time.minute(), self.time.second()];
+        let values = if self.seconds { &parts[..] } else { &parts[..2] };
+        let painted = match face {
+            ClockFace::SevenSegment => paint_segments(surface, size, theme, time, suffix),
+            ClockFace::Flip => digital::flip(surface, size, theme, values, suffix),
+            ClockFace::Binary => digital::binary(surface, size, theme, values, suffix),
+            ClockFace::Words => digital::words(surface, size, theme, values, suffix),
+            ClockFace::Pride => pride::paint(surface, size, time, suffix),
+            _ => false,
+        };
+        if painted { return; }
         let x = size.width.saturating_sub(text.len() as u32) / 2;
         surface.write_string(x as i32, (size.height / 2) as i32, &text, theme.text.enphasized_1, false);
     }
@@ -46,7 +66,7 @@ struct Dial { center: Point, radius: i32 }
 impl Dial {
     fn fit(size: Size) -> Option<Self> {
         // Terminal cells are typically twice as tall as they are wide. Leave
-        // space at the circumference for two-digit hour labels.
+        // space at the circumference for the hour labels.
         let radius = (size.width.saturating_sub(3) / 4).min(size.height.saturating_sub(1) / 2);
         (radius >= 4).then(|| Self {
             center: Point::new((size.width / 2) as i32, (size.height / 2) as i32),
@@ -58,17 +78,24 @@ impl Dial {
         Point::new(self.center.x + (sin * f64::from(length * 2)).round() as i32,
             self.center.y - (cos * f64::from(length)).round() as i32)
     }
-    fn paint(&self, surface: &mut Surface, theme: &Theme, reading: &Reading, face: ClockFace) {
+    fn paint_marks(&self, surface: &mut Surface, theme: &Theme, face: ClockFace) {
+        const ROMAN: [&str; 12] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
+        const CLASSIC: [&str; 12] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
+        let labels = if face == ClockFace::Roman { ROMAN } else { CLASSIC };
         for hour in 1..=12 {
             let mark = self.point(f64::from(hour) / 12.0, self.radius);
-            if face == ClockFace::Classic {
-                let label = hour.to_string();
-                surface.write_string(mark.x - label.len() as i32 / 2, mark.y, &label, theme.text.normal, false);
-            } else {
+            if face == ClockFace::Minimal {
                 let tick = if hour % 3 == 0 { '▪' } else { '·' };
                 surface.write_char(mark.x, mark.y, Character::with_attributes(tick, theme.lines.normal));
+            } else {
+                let label = labels[hour as usize - 1];
+                let mut attr = theme.text.normal;
+                if face == ClockFace::Roman && hour % 3 == 0 { attr.flags |= CharFlags::Bold; }
+                surface.write_string(mark.x - label.len() as i32 / 2, mark.y, label, attr, false);
             }
         }
+    }
+    fn paint(&self, surface: &mut Surface, theme: &Theme, reading: &Reading, face: ClockFace) {
         // Shorter hands are drawn last, so hands sharing an angle remain identifiable.
         let second = if reading.seconds { reading.time.second() } else { 0 };
         let minute = f64::from(reading.time.minute()) + f64::from(second) / 60.0;
@@ -85,6 +112,8 @@ impl Dial {
         let end = self.point(hour / 12.0, hour_length);
         surface.fill_line(x, y, end.x, end.y, Character::with_attributes('█', theme.text.enphasized_1));
         surface.write_char(x, y, Character::with_attributes('●', theme.text.normal));
+        // Rounding the hand endpoint can put it on the edge of a wide numeral.
+        self.paint_marks(surface, theme, face);
     }
 }
 
@@ -101,8 +130,7 @@ const DIGITS: [[&str; 5]; 10] = [
     ["┏━┓", "┃ ┃", "┗━┫", "  ┃", "╺━┛"],
 ];
 
-fn paint_segments(surface: &mut Surface, size: Size, theme: &Theme, text: &str) -> bool {
-    let (time, suffix) = text.split_once(' ').unwrap_or((text, ""));
+fn paint_segments(surface: &mut Surface, size: Size, theme: &Theme, time: &str, suffix: &str) -> bool {
     // A digit is three cells wide, a colon one, with a space between glyphs.
     let width = time.bytes().map(|byte| if byte == b':' { 2 } else { 4 }).sum::<u32>() - 1;
     let width = width + if suffix.is_empty() { 0 } else { 1 + suffix.len() as u32 };
@@ -226,12 +254,18 @@ mod tests {
         assert_eq!(row(&large, 1).matches('•').count(), 2);
     }
     #[test]
-    fn both_dials_mark_twelve_and_distinguish_the_hands_at_fixed_times() {
+    fn analog_dials_mark_twelve_and_distinguish_the_hands_at_fixed_times() {
         let panel = PanelPreferences { show_seconds: true, ..PanelPreferences::default() };
-        for face in [ClockFace::Classic, ClockFace::Minimal] {
+        for face in [ClockFace::Classic, ClockFace::Minimal, ClockFace::Roman] {
             for hour in [0, 12] {
                 let dial = render(face, at(hour, 0, 0), &panel, 63, 31);
                 if face == ClockFace::Classic { assert!(row(&dial, 0).contains("12")); }
+                else if face == ClockFace::Roman {
+                    assert_eq!(row(&dial, 0).trim(), "XII");
+                    assert!(row(&dial, 15).trim().starts_with("IX"));
+                    assert!(row(&dial, 15).ends_with("III"));
+                    assert_eq!(row(&dial, 30).trim(), "VI");
+                }
                 else { assert_eq!(dial.char(31, 0).unwrap().code, '▪'); }
                 assert_eq!(dial.char(31, 15).unwrap().code, '●');
                 assert_eq!(dial.char(31, 8).unwrap().code, '█');
@@ -249,10 +283,103 @@ mod tests {
         }
     }
     #[test]
+    fn roman_numerals_remain_legible_as_the_second_hand_passes() {
+        let panel = PanelPreferences { show_seconds: true, ..PanelPreferences::default() };
+        for (width, height) in [(19, 9), (27, 13), (43, 21)] {
+            for second in 0..60 {
+                let dial = render(ClockFace::Roman, at(12, 0, second), &panel, width, height);
+                let text = rows(&dial).join("\n");
+                let labels: Vec<_> = text.split(|c: char| !c.is_ascii_uppercase()).filter(|label| !label.is_empty()).collect();
+                assert_eq!(labels, ["XII", "XI", "I", "X", "II", "IX", "III", "VIII", "IV", "VII", "V", "VI"],
+                    "{width}x{height} at second {second}\n{text}");
+            }
+        }
+    }
+    #[test]
+    fn flip_cards_use_panel_hours_and_only_add_a_seconds_card_when_enabled() {
+        let mut panel = PanelPreferences { use_24_hour: false, ..PanelPreferences::default() };
+        let midnight = render(ClockFace::Flip, at(0, 5, 43), &panel, 24, 7);
+        assert_eq!(row(&midnight, 0), "╭─────────╮  ╭─────────╮");
+        assert_eq!(row(&midnight, 3), "├  █  ▄█▀ ┤  ├ █ █ ██▄ ┤");
+        assert!(row(&midnight, 6).contains(" AM "));
+        panel.show_seconds = true;
+        let afternoon = render(ClockFace::Flip, at(12, 5, 43), &panel, 37, 7);
+        assert!(row(&afternoon, 3).ends_with("├ ███  ██ ┤"));
+        assert!(row(&afternoon, 6).contains(" PM "));
+        let small = render(ClockFace::Flip, at(12, 5, 43), &panel, 36, 7);
+        assert_eq!(row(&small, 3).trim(), "12:05:43 PM");
+    }
+
+    #[test]
+    fn binary_lights_show_decimal_digits_with_weights_and_a_readout() {
+        let mut panel = PanelPreferences { show_seconds: true, ..PanelPreferences::default() };
+        let binary = render(ClockFace::Binary, at(23, 58, 9), &panel, 26, 7);
+        assert_eq!(row(&binary, 0).trim(), "HR      MIN     SEC");
+        assert_eq!(row(&binary, 1).trim(), "8  ○   ○   ○   ●   ○   ●");
+        assert_eq!(row(&binary, 2).trim(), "4  ○   ○   ●   ○   ○   ○");
+        assert_eq!(row(&binary, 3).trim(), "2  ●   ●   ○   ○   ○   ○");
+        assert_eq!(row(&binary, 4).trim(), "1  ○   ●   ●   ○   ○   ●");
+        assert_eq!(row(&binary, 6).trim(), "2   3   5   8   0   9");
+        panel.show_seconds = false;
+        panel.use_24_hour = false;
+        let binary = render(ClockFace::Binary, at(23, 58, 9), &panel, 18, 7);
+        assert_eq!(row(&binary, 0).trim(), "PM      MIN");
+        assert_eq!(row(&binary, 6).trim(), "1   1   5   8");
+    }
+
+    #[test]
+    fn words_show_exact_hours_minutes_and_optional_seconds() {
+        let mut panel = PanelPreferences { use_24_hour: false, ..PanelPreferences::default() };
+        let words = |time, panel: &PanelPreferences| {
+            rows(&render(ClockFace::Words, time, panel, 20, 7)).into_iter()
+                .map(|line| line.trim().to_string()).filter(|line| !line.is_empty()).collect::<Vec<_>>()
+        };
+        assert_eq!(words(at(0, 0, 1), &panel), ["TWELVE", "O'CLOCK", "AM"]);
+        assert_eq!(words(at(12, 5, 1), &panel), ["TWELVE", "OH FIVE", "PM"]);
+        panel.show_seconds = true;
+        assert_eq!(words(at(15, 40, 1), &panel), ["THREE", "FORTY", "PM", "ONE SECOND"]);
+        panel.use_24_hour = true;
+        assert_eq!(words(at(23, 59, 37), &panel), ["TWENTY-THREE", "FIFTY-NINE", "THIRTY-SEVEN SECONDS"]);
+        assert_eq!(words(at(0, 0, 0), &panel), ["ZERO", "HUNDRED", "ZERO SECONDS"]);
+    }
+    #[test]
+    fn pride_clock_grows_to_fit_and_keeps_all_six_bands_in_order() {
+        let mut panel = PanelPreferences::default();
+        let ink_rows = |surface: &Surface| {
+            let mut rows = Vec::new();
+            for y in 0..surface.size().height as i32 {
+                if let Some(cell) = (0..surface.size().width as i32).filter_map(|x| surface.char(x, y))
+                    .find(|cell| matches!(cell.code, '█' | '▀' | '▄')) {
+                    rows.push(cell.foreground);
+                    assert_eq!(cell.background, Color::RGB(15, 14, 28));
+                }
+            }
+            rows
+        };
+        let mut compact = ink_rows(&render(ClockFace::Pride, at(11, 11, 0), &panel, 44, 15));
+        let large = ink_rows(&render(ClockFace::Pride, at(11, 11, 0), &panel, 90, 30));
+        assert!(compact.len() > 5 && large.len() > compact.len());
+        compact.dedup();
+        assert_eq!(compact, [Color::RGB(255, 68, 84), Color::RGB(255, 145, 40), Color::RGB(255, 223, 61),
+            Color::RGB(42, 213, 113), Color::RGB(66, 144, 255), Color::RGB(188, 107, 255)]);
+        panel.use_24_hour = false;
+        panel.show_seconds = true;
+        let midnight = render(ClockFace::Pride, at(0, 0, 0), &panel, 27, 7);
+        let noon = render(ClockFace::Pride, at(12, 0, 0), &panel, 27, 7);
+        assert_eq!(ink_rows(&midnight), compact);
+        assert_eq!(&rows(&midnight)[..6], &rows(&noon)[..6]);
+        assert_eq!(row(&midnight, 6).trim(), "AM");
+        assert_eq!(row(&noon, 6).trim(), "PM");
+        assert_ne!(rows(&noon), rows(&render(ClockFace::Pride, at(12, 0, 1), &panel, 27, 7)));
+        assert_eq!(row(&render(ClockFace::Pride, at(12, 0, 1), &panel, 26, 7), 3).trim(), "12:00:01 PM");
+    }
+
+    #[test]
     fn resizing_uses_the_control_bounds_and_preserves_the_selected_face() {
         let theme = Theme::new(Themes::DarkGray);
         let reading = Reading::new(at(3, 15, 0), &PanelPreferences::default());
-        for face in [ClockFace::Classic, ClockFace::Minimal, ClockFace::SevenSegment] {
+        for (face, _) in FACES {
+            if face == ClockFace::Plain { continue; }
             let mut surface = Surface::new(80, 24);
             for size in [Size::new(40, 17), Size::new(12, 3), Size::new(40, 17)] {
                 surface.set_origin(5, 2);

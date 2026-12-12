@@ -25,6 +25,9 @@ toml = "1.0.3"
 anyhow = "1.0.102"
 clap = { version = "4.5.60", features = ["derive"] }
 chrono = { version = "0.4.44", features = ["now"] }
+# Offline date conversions and lunar phase times.
+calendrical_calculations = "0.2.4"
+astro = "2.0.0"
 tokio = { version = "1.49.0", features = ["rt", "time", "sync", "macros", "net", "process", "io-util"] }
 openssh-sftp-client = "0.15.12"
 suppaftp = { version = "13", default-features = false }

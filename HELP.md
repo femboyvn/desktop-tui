@@ -110,24 +110,60 @@ launch either from Application > Utility or from the command palette. Launch
 again to focus the same window. Open both and choose Tilling > Vertical to
 place them side by side.
 
-Clock starts with the Classic analog face. Open the Face dropdown or use Up/Down in the
-selector to choose Classic analog, Minimal analog, Plain digital, or
-Seven-segment digital. Preference > Panel controls 12/24-hour time and seconds.
+Clock starts with the Classic analog face. Open the Face dropdown or use Up/Down
+to choose Classic, Minimal or Roman analog, Plain or Seven-segment digital,
+Flip clock, Binary clock, Word clock or Pride digital (large).
+Pride digital uses six rainbow stripes. Maximize the window for larger digits.
+Flip shows pairs of digits on cards.
+In Binary, add the weights of the filled circles in each column, or read the
+digits below. Word clock spells out the time in English.
+Preference > Panel controls 12/24-hour time and seconds.
 The clock follows local time even when another window has focus. Small windows
 show plain time until the chosen face fits again.
 
-Calendar starts on today in Month view. Use the View controls or D/W/M/Y for
-Day, Week, Month, and Year. Previous/Next or Page Up/Page Down moves by one
-day, week, month, or year in the corresponding view. Today or T returns to today.
-Left/Right moves by one day, or by one month in Year. Up/Down in Month moves a
-week. Week and Month start on Monday. Click a date or press Enter to open Day
-and see its day of year and ISO week. In Year, scroll the mini-months or use the
-month list in narrow windows. Click a month or press Enter to open Month.
+Calendar starts on today in Month view. Click a view or press V to cycle.
+Previous/Next or Page Up/Page Down moves by one displayed period. Today or T
+returns to today. Weeks start on Monday. Use the mouse wheel to scroll.
 
-Today is underlined. The selection is highlighted, and keeps its date when you
-switch views. A calendar following today advances at local midnight. Hiding the
-window preserves the date you are browsing. Desktop-TUI remembers the face and
-view across restarts. A reopened or restored Calendar starts on today.
+D, W and M open Day, Week and Month. Left/Right moves one day. Up/Down in
+Month moves one week. Day shows the day of year and ISO week.
+
+F opens Fortnight. Up/Down moves one day and Left/Right moves one week.
+The two weeks stack in narrow windows.
+
+Q opens Quarter. Left/Right moves one month and Up/Down moves three months.
+Click a date for Day or a month name for Month.
+
+Y opens Year. Left/Right moves one month and Up/Down moves one row.
+Quarter and Year show a month list in narrow windows.
+
+X opens Decade. Left/Right moves one year and Up/Down moves one row.
+With room, the second line shows day counts or a matching date for each year.
+
+Enter opens the selected day in Week, Fortnight and Month, the selected month
+in Quarter and Year, or the selected year in Decade. You can also click a date,
+month or year to open it.
+
+Click the bottom row or press S to cycle date systems in any view. Use G for
+Gregorian alone. L adds Vietnamese lunar dates (UTC+7), C Chinese (UTC+8),
+J Japanese (UTC+9), H civil Hijri, B Hebrew and P moon phases (UTC+7).
+These keys also work when there is no room for the bottom row.
+
+In a grid, 25/01 means Gregorian day 25 and day 1 in the second calendar.
+Narrow grids stack the two readings. Both parts open the same date or month.
+The selected reading uses day/month/year or a named month. An L after a short
+date marks a leap month. Hebrew month numbers start at Tishrei.
+
+Moon codes are NM (new), 1Q (first quarter), FM (full) and 3Q (last quarter).
+C means crescent and G means gibbous. A plus means waxing and a minus waning.
+East Asian lunar dates and phases use modern time zones for 1901-2100.
+Civil Hijri can differ from observed dates. Hebrew and Hijri use daytime dates.
+
+Today is underlined. The selection is highlighted and keeps its date when you
+switch views or systems. A calendar following today advances at local midnight.
+Hiding the window preserves the date you are browsing. Desktop-TUI remembers
+the face, view and date system across restarts. A reopened or restored Calendar
+starts on today.
 
 ## Games
 
