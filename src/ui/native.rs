@@ -1,5 +1,7 @@
 mod image_viewer;
 mod browser;
+mod disk_usage;
+pub(crate) use disk_usage::DiskUsageWindow;
 mod file_transfer;
 pub(crate) use file_transfer::TransferWindow;
 mod music_player;
@@ -7,7 +9,7 @@ mod games;
 mod pdf_reader;
 
 pub(crate) use image_viewer::ImageWindow;
-pub(crate) use browser::{BrowserWindow, BrowserAction};
+pub(crate) use browser::{BrowserWindow, BrowserAction, Reveal};
 pub(crate) use music_player::MusicWindow;
 pub(crate) use games::GameWindow;
 pub(crate) use pdf_reader::PdfWindow;

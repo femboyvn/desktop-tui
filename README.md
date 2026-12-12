@@ -45,6 +45,7 @@ Features:
 - [x] Desktop activity for File Browser and AI Chat results
 - [x] Managed Carboxyl browser launcher and grapheme-aware Unicode terminals
 - [x] Native File Browser, Image Viewer, PDF Reader, Music Player, and ASCII Paint
+- [x] Read-only Disk Usage treemap and size-ranked file list
 - [x] Built-in Snake, 2048, and Minesweeper
 - [x] Desktop Clock with nine faces and a Calendar with seven views, lunar dates and moon phases
 - [x] Offline Help and saved desktop/terminal palettes
@@ -265,11 +266,12 @@ visible windows when space is limited; selecting one opens its Focus/Hide/Close
 actions. The status panel remains responsive.
 External windows with additional commands expose them through **App commands...**.
 
-Seventeen starters are available even with an empty shortcut directory:
+Eighteen starters are available even with an empty shortcut directory.
 
 | Category | Application | Executable |
 | --- | --- | --- |
 | System | File Browser | Native |
+| System | Disk Usage | Native |
 | System | Terminal | `sh` |
 | Utility | System Performance | `btm` ([bottom](https://github.com/ClementTsang/bottom)) |
 | Utility | AI Chat | Native |
@@ -498,10 +500,11 @@ the previous listing available. Filesystem names are preserved as OS paths;
 non-UTF-8 bytes appear as replacement characters only in labels.
 
 Right-click an entry, or press **Shift+F10** for the selected entry's menu.
-Regular files offer **Open**, **Open with…**, and **Open in terminal**;
-folders offer Open and Open in terminal. Special entries can open a terminal
-at their parent but cannot be opened as documents. Right-click empty space for
-**Open terminal here** in the current folder. Every menu includes Refresh, Hidden, Grid, and Details;
+Regular files offer **Open**, **Open with…**, and **Open in terminal**.
+Folders offer Open, Open in terminal and **Analyze disk usage**. Special entries
+can open a terminal at their parent but cannot be opened as documents.
+Right-click empty space to open a terminal or analyze the current folder.
+Every menu includes Refresh, Hidden, Grid, and Details.
 Escape dismisses it. Right-click selects an entry without opening it.
 
 Choose **File information…** in an entry's menu, or select it and press
@@ -622,8 +625,58 @@ PDF editing are outside this version.
 Native windows and document windows participate in tiling, palette updates,
 Terminal Lock visibility restoration, and Desktop > Exit. Closing and reopening
 a worker-backed app creates a fresh worker; results from its previous instance are
-discarded. ASCII Paint saves its own artwork; File Browser file mutations, raster
-image editing, and animation playback are outside this version.
+discarded. ASCII Paint saves its own artwork. Raster image editing and animation
+playback are outside this version.
+
+## Disk Usage
+
+Open **Application > System > Disk Usage** or search for Disk Usage with
+**Ctrl+Space**. The first launch scans your home directory in the background.
+To start elsewhere, right-click a folder or blank space in File Browser and
+choose **Analyze disk usage**. This reuses the same window. Restoring a saved
+workspace starts a fresh scan of the folder you were viewing.
+
+The treemap shows the immediate contents of the current folder. Bigger tiles
+use more space. Colors run from green through gold to red relative to the largest
+entry. Folders have a darker title and a recursive entry count. Files have an
+inset border. The outlined tile and highlighted list row share a selection.
+Double-click **Others** to browse small entries in the list, where zero-byte
+items are also available.
+
+At **90×12** window cells or larger, both views appear together and **Tab**
+changes which one the arrows navigate. At smaller sizes Tab switches views.
+Below **40×10** the window keeps a compact list.
+
+| Control | Action |
+| --- | --- |
+| Arrows, click | Select a tile or list row |
+| J / K, wheel | Move down or up in size order |
+| Enter, double-click | Zoom into a folder |
+| Backspace, Up button, path component | Return to a parent, scanning again if outside the loaded tree |
+| Ctrl+O, Open | Choose a folder |
+| A | Toggle allocated and apparent sizes, keeping the selected item |
+| R, Rescan | Refresh the current folder |
+| I | Inspect the full path, both sizes and scan details |
+| B | Open the selected folder or reveal the selected file in File Browser |
+| Escape | Cancel a scan |
+| Q | Close Disk Usage |
+
+In **Open**, enter an absolute path or a path relative to the folder on screen.
+Press **Tab** to choose from the current folder, its parent, home and a
+shortlist of scanned subfolders. Press **Enter** to scan or **Escape** to
+cancel. The dialog uses the existing scan so it can open immediately.
+
+**Allocated** counts regular files' allocated 512-byte blocks. **Apparent**
+uses their lengths, so sparse files can look much larger. Totals exclude
+directory metadata. Scans include hidden names, skip nested symbolic links,
+special files and other filesystems, and count hard-linked data once.
+Additional names for the same file show zero bytes. Scans stop at 1,000,000
+entries and descend at most 128 directory levels. Unreadable entries and
+limits mark affected folders as incomplete. Press **I** for the counts.
+
+Disk Usage is read-only. Use File Browser for cleanup, then press **R** in
+Disk Usage to see the changes. Revealing a hidden or filtered file makes it
+visible for that listing without changing your saved preferences.
 
 ## Desktop Clock and Calendar
 

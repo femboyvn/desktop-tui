@@ -119,6 +119,7 @@ impl MyDesktop {
             let launch = match member.target {
                 WindowTarget::Terminal(handle) => self.terminal_launches.iter().find(|entry| entry.0 == handle)?.1.clone(),
                 WindowTarget::Browser(handle) => SavedLaunch::Native { app: "files".into(),path: self.windowt(handle)?.current_path().as_deref().map(SavedPath::new) },
+                WindowTarget::DiskUsage(handle) => SavedLaunch::Native { app: "disk_usage".into(), path: self.windowt(handle)?.current_path().as_deref().map(SavedPath::new) },
                 WindowTarget::Image(handle) => SavedLaunch::Native { app: "image".into(),path: self.windowt(handle)?.document_path().as_deref().map(SavedPath::new) },
                 WindowTarget::Pdf(handle) => SavedLaunch::Native { app: "pdf".into(),path: self.windowt(handle)?.document_path().as_deref().map(SavedPath::new) },
                 WindowTarget::Music(handle) => SavedLaunch::Native { app: "music".into(),path: self.windowt(handle)?.document_path().as_deref().map(SavedPath::new) },
@@ -245,10 +246,15 @@ impl MyDesktop {
                 }
             }
             SavedLaunch::Native { app,.. } => match app.as_str() {
+                "disk_usage" => {
+                    anyhow::ensure!(self.window_info(WindowTarget::DiskUsage(self.disk_usage_window)).is_none(), "Disk Usage is already open");
+                    self.open_disk_usage(path)?;
+                    WindowTarget::DiskUsage(self.disk_usage_window)
+                }
                 "files" => {
                     let activity = self.activity.clone();
-                    let window = if let Some(path) = path { BrowserWindow::new_at(path,activity)? } else { BrowserWindow::new(activity)? };
                     if self.windowt(self.browser_window).is_some() { return Err(anyhow::anyhow!("File Browser is already open")); }
+                    let window = BrowserWindow::new(path.map(|directory| native::Reveal { directory, file: None }), activity)?;
                     self.browser_window = self.add_window(window); let target = WindowTarget::Browser(self.browser_window); self.track_window(target); target
                 }
                 "image" => { anyhow::ensure!(self.windowt(self.image_window).is_none(),"Image Viewer is already open; existing window kept"); anyhow::ensure!(path.is_some(),"Saved image has no path"); self.open_image(path); WindowTarget::Image(self.image_window) },

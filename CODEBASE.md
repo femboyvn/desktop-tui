@@ -86,6 +86,7 @@ configuration/tool availability with a meaningful exit status.
 | [src/args.rs](src/args.rs) | Clap-derived `Args`; optional positional `shortcut_dir: Option<PathBuf>` and read-only `--doctor`. |
 | [src/config/catalog.rs](src/config/catalog.rs) | Starter merge, application IDs, categories, and native/external catalog entries. |
 | [src/runtime/latest.rs](src/runtime/latest.rs), [src/runtime/images.rs](src/runtime/images.rs), [src/runtime/files.rs](src/runtime/files.rs) | Bounded latest-request workers, image decode/geometry/render preparation, and directory enumeration. |
+| [src/runtime/files/disk_usage.rs](src/runtime/files/disk_usage.rs) | Cancellable disk scans, progress, raw path components, subtree totals and two size orderings. |
 | [src/runtime/processes.rs](src/runtime/processes.rs) | Managed PTY runner, independent PID observation, asynchronous process-tree cleanup, and shutdown task draining. |
 | [src/runtime/music.rs](src/runtime/music.rs) | Bounded audio input, retained encoded streams, coalesced playback worker/state snapshots, and device cleanup after the event loop. |
 | [src/runtime/music/spectrum.rs](src/runtime/music/spectrum.rs) | Preallocated bounded capture, per-channel Hann/FFT analysis, 16 logarithmic bands, and bar/peak decay. |
@@ -94,6 +95,7 @@ configuration/tool availability with a meaningful exit status.
 | [src/ui/native/ascii_paint.rs](src/ui/native/ascii_paint.rs) | Paint canvas input/rendering, brush/dimensions dialogs, file actions, and unsaved-action guard. |
 | [src/runtime/pdf.rs](src/runtime/pdf.rs) | Bounded anonymous PDF snapshots, Poppler metadata/page rendering, cancellation, timeouts, and helper reaping after the event loop. |
 | [src/ui/native/](src/ui/native/) | Native Image Viewer, PDF Reader, File Browser, Music Player, ASCII Paint, Kanban, and game windows and controls. |
+| [src/ui/native/disk_usage.rs](src/ui/native/disk_usage.rs), [disk_usage/](src/ui/native/disk_usage/) | Disk Usage window, synchronized treemap and list, Graphite colors, shared layout and hit testing. |
 | [src/ui/native/clock.rs](src/ui/native/clock.rs), [clock/digital.rs](src/ui/native/clock/digital.rs), [clock/pride.rs](src/ui/native/clock/pride.rs) | Resizable analog and digital faces including Flip, Binary, Word and rainbow Pride clocks. The desktop timer and visibility transitions sample local time. |
 | [src/ui/native/calendar.rs](src/ui/native/calendar.rs), [calendar/quarter.rs](src/ui/native/calendar/quarter.rs), [calendar/systems.rs](src/ui/native/calendar/systems.rs) | Monday-first views from Day to Decade with an independent secondary calendar. Clipped labels drive painting and mouse input for both parts of each date. |
 | [src/runtime/calendar.rs](src/runtime/calendar.rs) | Offline date conversions. `calendrical_calculations` provides fixed-zone lunisolar years, Hebrew year information and civil Hijri arithmetic. Moon phases share Vietnamese month starts and use `astro` for quarter and full moon times. Each window caches up to twelve lunisolar years. |
@@ -212,7 +214,7 @@ The complete user example lives in [README.md](README.md). Source definitions in
 - `name` and `command` are required; top-level `args` defaults to an empty vector.
 - Optional top-level `category` defaults to User when absent or blank. System,
   Utility, User, and Games precede alphabetically ordered additional categories.
-  Native File Browser/Image Viewer/PDF Reader/Music Player/ASCII Paint/Kanban and game entries remain separate from custom
+  Native File Browser/Disk Usage/Image Viewer/PDF Reader/Music Player/ASCII Paint/Kanban and game entries remain separate from custom
   shortcuts; names matching Terminal, System Performance, Text editor, or Web Browser override
   external starters.
 - The `taskbar`, `window`, and `terminal` tables are required. Taskbar position is
@@ -467,6 +469,19 @@ because that decoder does not enforce the allocation option. Fit uses
 half-cell pixel geometry; explicit zoom is 5–400%, while Fit may be smaller.
 Viewport preparation is bounded to 2048 × 1024 character cells.
 
+Disk Usage uses a latest-request worker and a replaceable progress snapshot.
+The scanner pins directories, skips nested links and other devices, and
+counts hard-linked data once. It limits traversal to 1,000,000 entries and
+128 directory levels, marking affected subtrees incomplete. The flat tree
+keeps raw name bytes and separate allocated and apparent size orders.
+The UI lays out at most 512 tiles, accounting for terminal cell proportions.
+Selection, mouse input and rendering use the same rectangles and list rows.
+The folder picker takes a path or a bounded set of choices from the loaded
+tree, avoiding synchronous filesystem enumeration in the dialog.
+The desktop owns one window and restores its current folder from the saved
+path, starting a new scan. File reveal passes the original directory and
+filename back to File Browser, including a one-listing filter exception.
+
 File Browser enumerates and sorts directories outside callbacks, then inserts up
 to 256 entries per tick. A custom BrowserEntries control shares entries and selection
 between the default responsive icon grid and Details; its row geometry drives
@@ -476,7 +491,7 @@ The File information menu action and Alt+Enter queue an entry snapshot for
 BrowserWindow's timer to show in a read-only, scrollable FileInformationDialog.
 It uses the name/path/kind/size/modified values already collected by the directory
 worker, without new filesystem I/O in callbacks; Refresh obtains updated metadata.
-BrowserWindow queues typed BrowserAction requests (Open/OpenWith/OpenTerminal)
+BrowserWindow queues typed BrowserAction requests (Open/OpenWith/OpenTerminal/Analyze)
 for the desktop timer. The scrollable desktop OpenWithDialog uses stable AppId
 values and labels compatible native viewers separately from every external shortcut.
 Original PathBuf values drive navigation and document

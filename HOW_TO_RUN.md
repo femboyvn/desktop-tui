@@ -71,7 +71,7 @@ an explicit shortcut directory is used. Typical locations are:
 
 No sample shortcuts are copied into the default directory. Platform-specific
 configuration paths do not establish runtime support beyond the Unix PTY
-requirement. An empty directory still provides the seventeen starter apps through Application.
+requirement. An empty directory still provides the eighteen starter apps through Application.
 External starters (`sh`, `btm`, and `nano`) require separately installed tools.
 Carboxyl is included in the portable Linux package; source/Cargo installations
 can use a separately installed copy.
@@ -317,13 +317,21 @@ Use [HOW_TO_TEST.md](HOW_TO_TEST.md) for checks and reporting. Follow
 [HOW_TO_IMPLEMENT_A_FUNCTION.md](HOW_TO_IMPLEMENT_A_FUNCTION.md) when changing
 the behavior rather than working around it in a shortcut.
 
-Native apps are available under **Application > System > File Browser** and
+Native apps are available under **Application > System > File Browser / Disk Usage** and
 **Application > Utility > Image Viewer / PDF Reader / Music Player / ASCII Paint**, with Snake, 2048,
 and Minesweeper under **Application > Games**. See
 [README.md](README.md#applications-and-files) for image/audio formats, limits,
 controls, ASCII Paint projects/text export, and Text editor document handling. PDF Reader needs Poppler's
 `pdfinfo` and `pdftoppm` on PATH (`poppler-utils` on Debian/Ubuntu or `poppler`
 on Arch); rendering runs outside the UI and needs no graphical session.
+
+## Inspect disk usage
+
+Choose **Application > System > Disk Usage** to scan your home directory.
+Alternatively, right-click a folder in File Browser and choose **Analyze disk usage**.
+Press **Ctrl+O** to choose a folder, **Tab** to switch between map and list,
+**Escape** to cancel a scan, or **Q** to close. See [Disk Usage](README.md#disk-usage)
+for the size calculation, scan limits and navigation controls.
 
 ## Use File Transfer
 

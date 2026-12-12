@@ -17,6 +17,7 @@ pub(crate) enum AppId {
     DesktopClock,
     Calendar,
     FileBrowser,
+    DiskUsage,
     FileTransfer,
     ImageViewer,
     MusicPlayer,
@@ -66,6 +67,7 @@ pub(crate) fn applications(shortcuts: &[Shortcut]) -> Vec<Application> {
         Application { id: AppId::AsciiPaint, name: "ASCII Paint".into(), category: "Utility".into() },
         Application { id: AppId::FileTransfer, name: "File Transfer".into(), category: "Utility".into() },
         Application { id: AppId::FileBrowser, name: "File Browser".into(), category: "System".into() },
+        Application { id: AppId::DiskUsage, name: "Disk Usage".into(), category: "System".into() },
         Application { id: AppId::ImageViewer, name: "Image Viewer".into(), category: "Utility".into() },
         Application { id: AppId::MusicPlayer, name: "Music Player".into(), category: "Utility".into() },
         Application { id: AppId::PdfReader, name: "PDF Reader".into(), category: "Utility".into() },
@@ -165,7 +167,8 @@ mod tests {
     fn starters_and_categories_are_available_without_shortcuts() {
         let shortcuts = with_starters(vec![]);
         let apps = applications(&shortcuts);
-        assert_eq!(apps.len(), 17);
+        assert_eq!(apps.len(), 18);
+        assert!(apps.iter().any(|app| app.id == AppId::DiskUsage && app.name == "Disk Usage" && app.category == "System"));
         for name in ["Desktop Clock", "Calendar"] {
             assert!(apps.iter().any(|app| app.name == name && app.category == "Utility"));
         }

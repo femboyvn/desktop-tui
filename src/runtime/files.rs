@@ -1,3 +1,4 @@
+pub(crate) mod disk_usage;
 mod operations;
 mod search;
 mod state;

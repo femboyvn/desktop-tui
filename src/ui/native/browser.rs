@@ -3,24 +3,27 @@ use crate::runtime::files::{self, Entry, FileKind, Listing};
 use crate::runtime::latest::LatestWorker;
 use crate::runtime::activity::{ActivityLog, Source as ActivitySource, Status as ActivityStatus};
 use appcui::prelude::*;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum BrowserAction { Open(PathBuf), OpenWith(PathBuf), OpenTerminal(PathBuf) }
+pub(crate) enum BrowserAction { Open(PathBuf), OpenWith(PathBuf), OpenTerminal(PathBuf), Analyze(PathBuf) }
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Reveal { pub directory: PathBuf, pub file: Option<OsString> }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ViewMode { Grid, Details }
 enum EntryRequest {
-    Open(Entry), OpenWith(PathBuf), Terminal(Option<Entry>), Information(Entry),
+    Open(Entry), OpenWith(PathBuf), Terminal(Option<Entry>), Analyze(Option<PathBuf>), Information(Entry),
     Refresh, Hidden, Mutate(Mutation,Option<Entry>), Batch(Mutation,Vec<Entry>),
     Favorite, Favorites, Find, TrashView, Restore(Vec<PathBuf>), TrashInfo(Entry), Notice(&'static str),
 }
 const SELECTION_LIMIT: usize = 1_000;
 
 #[CustomControl(events = MenuEvents, overwrite = OnPaint+OnKeyPressed+OnMouseEvent+OnResize,
-    commands = Open+OpenWith+Terminal+Information+Refresh+Hidden+Grid+Details+NewFile+NewFolder+Rename+Copy+Move+Trash+Favorite+Favorites+Find+TrashView+Restore)]
+    commands = Open+OpenWith+Terminal+Analyze+Information+Refresh+Hidden+Grid+Details+NewFile+NewFolder+Rename+Copy+Move+Trash+Favorite+Favorites+Find+TrashView+Restore)]
 struct BrowserEntries {
     entries: Vec<Entry>, selected: Option<usize>, offset: usize, viewport: Size, mode: ViewMode,
     request: Option<EntryRequest>, menu: Handle<Menu>, menu_target: Option<Option<Entry>>, loading: bool, hidden: bool,
@@ -188,6 +191,9 @@ impl BrowserEntries {
                 if entry.kind == FileKind::File { menu.add(menu::Command::new("Open &with…",Key::None,Commands::OpenWith)); }
             }
             menu.add(menu::Command::new(if target.is_some() { "Open in &terminal" } else { "Open &terminal here" },Key::None,Commands::Terminal));
+            if target.as_ref().is_none_or(|entry| entry.kind == FileKind::Directory) {
+                menu.add(menu::Command::new("Analyze disk &usage", Key::None, Commands::Analyze));
+            }
             if target.is_some() {
                 menu.add(menu::Command::new("File &information…",key!("Alt+Enter"),Commands::Information));
                 menu.add(menu::Command::new("&Rename…",Key::None,Commands::Rename));
@@ -226,6 +232,11 @@ impl MenuEvents for BrowserEntries {
             Commands::Open => self.request = target.filter(|e| e.kind != FileKind::Other).map(EntryRequest::Open),
             Commands::OpenWith => self.request = target.filter(|e| e.kind == FileKind::File).map(|e| EntryRequest::OpenWith(e.path)),
             Commands::Terminal => self.request = Some(EntryRequest::Terminal(target)),
+            Commands::Analyze => {
+                if !self.trash && target.as_ref().is_none_or(|entry| entry.kind == FileKind::Directory) {
+                    self.request = Some(EntryRequest::Analyze(target.map(|entry| entry.path)));
+                }
+            }
             Commands::Information => self.request = target.map(if self.trash { EntryRequest::TrashInfo } else { EntryRequest::Information }),
             Commands::Refresh => self.request = Some(EntryRequest::Refresh),
             Commands::Hidden => self.request = Some(EntryRequest::Hidden),
@@ -535,24 +546,31 @@ pub(crate) struct BrowserWindow {
     page: BrowserPage, pending_listing: Option<(PathBuf,BrowserPage)>, announce_listing: bool, cancel_listing: Arc<AtomicBool>,
     trash_root: Option<PathBuf>, trash_items: HashMap<PathBuf,files::TrashItem>,
     action: Option<BrowserAction>,
+    reveal_file: Option<OsString>,
     pending_entries: VecDeque<Entry>,
 }
 impl BrowserWindow {
-    pub fn new(activity: ActivityLog) -> anyhow::Result<Self> { Self::with_user_state(home_directory(),true,activity) }
-    /// Open an explicit location while loading saved view/filter/favorites in the background.
-    pub fn new_at(path: PathBuf, activity: ActivityLog) -> anyhow::Result<Self> { Self::with_user_state(path,false,activity) }
     pub fn current_path(&self) -> Option<PathBuf> { (!self.is_closing()).then(|| self.path.clone()) }
-    fn with_user_state(path: PathBuf, restore: bool, activity: ActivityLog) -> anyhow::Result<Self> {
+    /// Show a Disk Usage selection even when a saved filter would hide it.
+    /// The exception lasts only for this listing and is never saved.
+    pub(crate) fn reveal(&mut self, target: Reveal) {
+        self.restore_location = false;
+        self.submit_location(target.directory, BrowserPage::Folder, true, target.file);
+    }
+    /// An explicit destination takes precedence over the last saved location.
+    pub fn new(target: Option<Reveal>, activity: ActivityLog) -> anyhow::Result<Self> {
+        let restore = target.is_none();
+        let target = target.unwrap_or_else(|| Reveal { directory: home_directory(), file: None });
         // Headless tests must never write host user state; persistence tests inject isolated paths.
         let state_path = if cfg!(test) { Ok(None) } else { files::default_state_path().map(Some) };
-        let mut window = Self::with_state(path,state_path.as_ref().ok().cloned().flatten(),restore)?;
+        let mut window = Self::with_state(target.directory,state_path.as_ref().ok().cloned().flatten(),restore,target.file)?;
         window.activity = activity;
         if let Err(error) = state_path { window.set_status(&format!("Browser state unavailable: {error:#}")); }
         Ok(window)
     }
     #[cfg(test)]
-    fn at(path: PathBuf) -> anyhow::Result<Self> { Self::with_state(path,None,false) }
-    fn with_state(path: PathBuf, state_path: Option<PathBuf>, restore_location: bool) -> anyhow::Result<Self> {
+    fn at(path: PathBuf) -> anyhow::Result<Self> { Self::with_state(path,None,false,None) }
+    fn with_state(path: PathBuf, state_path: Option<PathBuf>, restore_location: bool, file: Option<OsString>) -> anyhow::Result<Self> {
         let path = if path.is_absolute() { path } else { std::env::current_dir()?.join(path) };
         let mut state_worker = state_path.map(files::StateWorker::new).transpose()?;
         if let Some(worker) = &mut state_worker { worker.submit(files::StateJob::Load); }
@@ -561,7 +579,7 @@ impl BrowserWindow {
         let mut window = Self {
             base: Window::new("File Browser — Enter Open | Alt+U Parent | Alt+R Refresh | Alt+H Hidden", layout!("a:c,w:90%,h:80%"), window::Flags::Sizeable),
             path, path_field: Handle::None, listing: Handle::None, up: Handle::None, refresh: Handle::None, hidden_button: Handle::None, mode_button: Handle::None,
-            hidden: false, closing: false, close_pending: false, worker, action: None, pending_entries: VecDeque::new(),
+            hidden: false, closing: false, close_pending: false, worker, action: None, reveal_file: None, pending_entries: VecDeque::new(),
             filter_field: Handle::None, favorite_button: Handle::None, favorites_button: Handle::None, cancel_operation: Handle::None, status: Handle::None,
             saved: files::BrowserState::default(), state_worker, state_ready, restore_location, operation: files::OperationWorker::new()?,
             find: Handle::None, trash: Handle::None, page_label: Handle::None, batch: None, deferred_outcome: None,
@@ -587,7 +605,14 @@ impl BrowserWindow {
         window.listing = window.add(BrowserEntries::new());
         // Keep directories first: user sorting is deliberately disabled for this view.
         window.timer().ok_or_else(|| anyhow::anyhow!("File Browser timer unavailable"))?.start(Duration::from_millis(40));
-        window.navigate(window.path.clone());
+        if state_ready || restore_location { window.submit_location(window.path.clone(), BrowserPage::Folder, true, file); }
+        else {
+            // Wait for saved visibility and filter settings before enumerating
+            // an explicit destination, especially a large Disk Usage folder.
+            window.reveal_file = file;
+            let handle = window.listing;
+            if let Some(list) = window.control_mut(handle) { list.loading = true; }
+        }
         Ok(window)
     }
     fn navigate(&mut self, path: PathBuf) {
@@ -595,6 +620,9 @@ impl BrowserWindow {
         self.submit_listing(target,BrowserPage::Folder,true);
     }
     fn submit_listing(&mut self, path: PathBuf, page: BrowserPage, announce: bool) {
+        self.submit_location(path, page, announce, None);
+    }
+    fn submit_location(&mut self, path: PathBuf, page: BrowserPage, announce: bool, reveal_file: Option<OsString>) {
         self.cancel_listing.store(true,Ordering::Relaxed);
         self.cancel_listing = Arc::new(AtomicBool::new(false));
         self.pending_entries.clear();
@@ -603,7 +631,9 @@ impl BrowserWindow {
         if let Some(list) = self.control_mut(handle) { list.invalidate(); list.loading = true; }
         self.announce_listing = announce;
         self.pending_listing = Some((path.clone(),page.clone()));
-        self.worker.submit(ListingRequest { path,page,hidden: self.hidden,trash_root: self.trash_root.clone(),canceled: Arc::clone(&self.cancel_listing) });
+        let hidden = self.hidden || reveal_file.as_ref().is_some_and(|name| name.as_encoded_bytes().starts_with(b"."));
+        self.reveal_file = reveal_file;
+        self.worker.submit(ListingRequest { path,page,hidden,trash_root: self.trash_root.clone(),canceled: Arc::clone(&self.cancel_listing) });
     }
     fn parent(&mut self) {
         if self.requested_location().1 != &BrowserPage::Folder || self.page != BrowserPage::Folder {
@@ -613,12 +643,16 @@ impl BrowserWindow {
     fn requested_location(&self) -> (&PathBuf,&BrowserPage) {
         self.pending_listing.as_ref().map(|(path,page)| (path,page)).unwrap_or((&self.path,&self.page))
     }
-    fn reload(&mut self, announce: bool) {
+    fn reload(&mut self, announce: bool, reveal_file: Option<OsString>) {
         let (path,page) = self.requested_location();
-        self.submit_listing(path.clone(),page.clone(),announce);
+        self.submit_location(path.clone(),page.clone(),announce,reveal_file);
     }
-    fn refresh(&mut self) { self.reload(true); }
-    fn refresh_after_operation(&mut self) { self.reload(self.pending_listing.is_some() && self.announce_listing); }
+    fn refresh(&mut self) { self.reload(true, None); }
+    fn refresh_after_operation(&mut self) {
+        // A deferred operation notice can arrive before the requested file
+        // has been inserted. Only an explicit refresh supersedes that reveal.
+        self.reload(self.pending_listing.is_some() && self.announce_listing, self.reveal_file.clone());
+    }
     pub(crate) fn find_shortcut(&mut self) -> EventProcessStatus {
         if self.page == BrowserPage::Trash || self.is_closing() { return EventProcessStatus::Ignored; }
         self.show_search();
@@ -673,6 +707,7 @@ impl BrowserWindow {
         match request {
             Some(EntryRequest::Open(entry)) => self.open_entry(entry),
             Some(EntryRequest::OpenWith(path)) => self.action = Some(BrowserAction::OpenWith(path)),
+            Some(EntryRequest::Analyze(path)) => self.action = Some(BrowserAction::Analyze(path.unwrap_or_else(|| self.path.clone()))),
             Some(EntryRequest::Terminal(entry)) => {
                 let path = entry.map(|entry| if entry.kind == FileKind::Directory { entry.path } else { entry.path.parent().unwrap_or(&self.path).to_owned() }).unwrap_or_else(|| self.path.clone());
                 self.action = Some(BrowserAction::OpenTerminal(path));
@@ -978,13 +1013,22 @@ impl TimerEvents for BrowserWindow {
                     if let Some(list) = self.control_mut(handle) { list.set_mode(mode); list.hidden = hidden; }
                     let handle = self.filter_field; let filter = self.saved.filter.clone(); if let Some(field) = self.control_mut(handle) { field.set_text(&filter); }
                     let handle = self.hidden_button; if let Some(button) = self.control_mut(handle) { button.set_caption(if hidden { "&Hidden: on" } else { "&Hidden: off" }); }
-                    let target = if self.restore_location { self.saved.location.clone().unwrap_or_else(|| self.path.clone()) } else { self.path.clone() };
+                    let target = if self.restore_location { self.saved.location.clone().unwrap_or_else(|| self.path.clone()) } else { self.requested_location().0.clone() };
                     if self.page == BrowserPage::Folder && self.requested_location().1 == &BrowserPage::Folder {
-                        self.navigate(target);
+                        self.submit_location(target, BrowserPage::Folder, true, self.reveal_file.clone());
                     } else { self.refresh(); }
                 }
                 Ok(None) => {},
-                Err(error) => { self.set_status(&format!("Browser state: {error}")); if !self.state_ready { self.state_worker = None; self.state_ready = true; } }
+                Err(error) => {
+                    self.set_status(&format!("Browser state: {error}"));
+                    if !self.state_ready {
+                        self.state_worker = None;
+                        self.state_ready = true;
+                        if !self.restore_location && self.pending_listing.is_none() {
+                            self.submit_location(self.path.clone(), BrowserPage::Folder, true, self.reveal_file.clone());
+                        }
+                    }
+                }
             }
             changed = true;
         }
@@ -996,6 +1040,7 @@ impl TimerEvents for BrowserWindow {
                 changed = true;
             }
             Some(Err(error)) => {
+                self.reveal_file = None;
                 let title = match self.pending_listing.take().map(|(_,page)| page) {
                     Some(BrowserPage::Search(_)) => "Cannot search subfolders",
                     Some(BrowserPage::Trash) => "Cannot read Trash",
@@ -1012,11 +1057,32 @@ impl TimerEvents for BrowserWindow {
         if !self.pending_entries.is_empty() {
             // Large directories are inserted incrementally to keep callbacks short.
             let filter = if self.page == BrowserPage::Folder { self.saved.filter.to_lowercase() } else { String::new() };
-            let batch = self.pending_entries.drain(..self.pending_entries.len().min(256)).filter(|entry| filter.is_empty() || entry.name.to_lowercase().contains(&filter)).collect();
+            let target = self.reveal_file.as_deref();
+            let matches = |entry: &Entry| target.is_some() && entry.kind == FileKind::File && entry.path.file_name() == target;
+            let batch = self.pending_entries.drain(..self.pending_entries.len().min(256)).filter(|entry| {
+                matches(entry) || ((target.is_none() || self.hidden || !entry.name.starts_with('.'))
+                    && (filter.is_empty() || entry.name.to_lowercase().contains(&filter)))
+            }).collect::<Vec<_>>();
+            let revealing = target.is_some();
+            let selection = target.and_then(|_| batch.iter().position(matches));
             let handle = self.listing;
             let loading = !self.pending_entries.is_empty();
-            if let Some(list) = self.control_mut(handle) { list.add_items(batch); list.loading = loading; }
+            if let Some(list) = self.control_mut(handle) {
+                if revealing {
+                    // The requested file can be in a later batch or gone since
+                    // the scan. Never substitute the first visible entry.
+                    if let Some(index) = selection { list.selected = Some(list.entries.len()+index); }
+                    list.entries.extend(batch);
+                    list.reveal();
+                } else { list.add_items(batch); }
+                list.loading = loading;
+            }
             changed = true;
+        }
+        if self.state_ready && self.pending_listing.is_none() && self.pending_entries.is_empty()
+            && self.reveal_file.take().is_some() && self.control(self.listing).is_some_and(|list| list.selected.is_none()) {
+            let label = self.page_label;
+            if let Some(label) = self.control_mut(label) { label.set_caption("File no longer listed. Rescan in Disk Usage."); }
         }
         if changed { EventProcessStatus::Processed } else { EventProcessStatus::Ignored }
     }
@@ -1137,7 +1203,7 @@ mod tests {
         let removed = favorites[0].clone(); std::fs::create_dir(&removed).unwrap();
         files::save_state(&store,&files::BrowserState { favorites, ..files::BrowserState::default() }).unwrap();
         std::fs::remove_dir(&removed).unwrap();
-        let mut window = BrowserWindow::with_state(dir.path().to_owned(),Some(store.clone()),false).unwrap();
+        let mut window = BrowserWindow::with_state(dir.path().to_owned(),Some(store.clone()),false,None).unwrap();
         pump_until(&mut window,|w| w.state_ready && !w.control(w.listing).unwrap().loading);
         window.show_favorites();
         assert_eq!(window.saved.favorites.len(),63); assert!(!window.saved.favorites.contains(&removed));
@@ -1173,7 +1239,7 @@ mod tests {
         assert_eq!(FavoritesDialog::new(std::slice::from_ref(&opaque)).show(),Some(FavoriteChoice::Open(opaque))); app.run();
         let store = dir.path().join("state/browser.toml");
         let app = App::debug(100,32,"Paint.Enable(false)").build().unwrap();
-        let mut window = BrowserWindow::with_state(dir.path().to_owned(),Some(store.clone()),false).unwrap();
+        let mut window = BrowserWindow::with_state(dir.path().to_owned(),Some(store.clone()),false,None).unwrap();
         pump_until(&mut window,|w| w.state_ready && !w.control(w.listing).unwrap().loading);
         window.toggle_favorite(); let handle = window.filter_field;
         TextFieldEvents::on_validate(&mut window,handle," 文 ");
@@ -1186,7 +1252,7 @@ mod tests {
         let _lock = UI_LOCK.lock().unwrap(); let dir = TestDir::new();
         let store = dir.path().join("state/browser.toml");
         let mut app = App::debug(100,32,"Paint.Enable(false)\nKey.Pressed(Tab,9)\nKey.TypeText('smoke')\nKey.Pressed(Enter)").build().unwrap();
-        let mut window = BrowserWindow::with_state(dir.path().to_owned(),Some(store.clone()),false).unwrap();
+        let mut window = BrowserWindow::with_state(dir.path().to_owned(),Some(store.clone()),false,None).unwrap();
         pump_until(&mut window,|w| w.state_ready && !w.control(w.listing).unwrap().loading);
         app.add_window(window); app.run(); files::finish_shutdown();
         assert_eq!(files::load_state(&store).unwrap().filter,"smoke");
@@ -1211,7 +1277,7 @@ mod tests {
         let state_path = dir.path().join("state/browser.toml");
         files::save_state(&state_path,&files::BrowserState { location: Some(dir.path().to_owned()), details: true, hidden: true, filter: "target".into(), favorites: vec![dir.path().to_owned()] }).unwrap();
         let app = App::debug(100,32,"Paint.Enable(false)").build().unwrap();
-        let mut window = BrowserWindow::with_state(dir.path().to_owned(),Some(state_path),true).unwrap();
+        let mut window = BrowserWindow::with_state(dir.path().to_owned(),Some(state_path),true,None).unwrap();
         pump_until(&mut window,|w| w.state_ready && w.control(w.listing).unwrap().entries.len() == 1 && !w.control(w.listing).unwrap().loading);
         assert_eq!(window.control(window.listing).unwrap().mode,ViewMode::Details);
         assert_eq!(window.control(window.listing).unwrap().entries[0].path,dir.path().join("文 target.txt"));
@@ -1434,6 +1500,156 @@ mod tests {
         assert_eq!(window.control(window.mode_button).unwrap().caption(),"View: Details");
         window.shutdown(); app.run();
     }
+    #[test]
+    fn disk_usage_actions_target_folders_and_empty_space_in_grid_and_details() {
+        use std::os::unix::ffi::OsStrExt;
+        let lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        let folder = dir.path().join(std::ffi::OsStr::from_bytes(b".a \xff"));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(dir.path().join("plain"), b"x").unwrap();
+        let app = App::debug(80,24,"Paint.Enable(false)").build().unwrap();
+        let mut window = BrowserWindow::at(dir.path().to_owned()).unwrap();
+        window.toggle_hidden();
+        pump_until(&mut window, |w| w.control(w.listing).unwrap().entries.len() == 2);
+        let mut results = Vec::new();
+        let handle = window.listing;
+        for mode in [ViewMode::Grid, ViewMode::Details] {
+            for target in [Some(0), Some(1), None] {
+                let list = window.control_mut(handle).unwrap();
+                list.viewport = Size::new(64,20);
+                list.set_mode(mode);
+                let entry = target.map(|index: usize| list.entries[index].clone());
+                list.show_context(entry, 1, 1);
+                let menu = list.menu;
+                MenuEvents::on_command(list, menu, Handle::None, browserentries::Commands::Analyze);
+                window.poll_request();
+                results.push(window.take_action());
+            }
+        }
+        window.shutdown();
+        app.run();
+        drop(lock);
+        for actions in results.chunks(3) {
+            assert_eq!(actions, [Some(BrowserAction::Analyze(folder.clone())), None, Some(BrowserAction::Analyze(dir.path().to_owned()))]);
+        }
+    }
+
+    #[test]
+    fn disk_usage_reveal_survives_a_pending_background_copy_refresh() {
+        let lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        let source = dir.path().join("source");
+        let folder = dir.path().join("another folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&source, b"copy me").unwrap();
+        std::fs::write(folder.join("unrelated"), b"other").unwrap();
+        std::fs::write(folder.join(".target"), b"target").unwrap();
+        let app = App::debug(80,24,"Paint.Enable(false)").build().unwrap();
+        let mut window = BrowserWindow::at(dir.path().to_owned()).unwrap();
+        window.set_visible(false);
+        window.start_operation(files::Operation::Transfer {
+            source, destination: dir.path().join("copy"), moving: false, approval: None, expected_source: None,
+        });
+        pump_until(&mut window, |w| w.notice.is_some());
+        window.reveal(Reveal { directory: folder.clone(), file: Some(".target".into()) });
+        window.set_visible(true);
+        let handle = window.listing;
+        pump_until(&mut window, |w| w.notice.is_none() && !w.control(handle).unwrap().loading);
+        let selected = window.control(handle).unwrap().selected_entry().map(|entry| entry.path);
+        window.refresh();
+        pump_until(&mut window, |w| !w.control(handle).unwrap().loading);
+        let refreshed = window.control(handle).unwrap().entries.len();
+        window.shutdown();
+        app.run();
+        drop(lock);
+        assert_eq!(selected, Some(folder.join(".target")));
+        assert_eq!(refreshed, 1);
+    }
+
+    #[test]
+    fn disk_usage_first_browser_listing_reveals_only_the_requested_hidden_name() {
+        let lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        for name in [".requested", ".hidden", "visible"] { std::fs::write(dir.path().join(name), b"file").unwrap(); }
+        let app = App::debug(80,24,"Paint.Enable(false)").build().unwrap();
+        let target = Reveal { directory: dir.path().to_owned(), file: Some(".requested".into()) };
+        let mut window = BrowserWindow::new(Some(target), ActivityLog::default()).unwrap();
+        pump_until(&mut window, |w| !w.control(w.listing).unwrap().loading);
+        let list = window.control(window.listing).unwrap();
+        let selected = list.selected_entry().map(|e| e.path);
+        let count = list.entries.len();
+        window.shutdown();
+        app.run();
+        drop(lock);
+        assert_eq!(selected, Some(dir.path().join(".requested")));
+        assert_eq!(count, 2);
+        assert!(!window.hidden);
+    }
+
+    #[test]
+    fn disk_usage_missing_file_never_selects_an_unrelated_entry() {
+        let lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        let app = App::debug(80,24,"Paint.Enable(false)").build().unwrap();
+        let mut window = BrowserWindow::at(dir.path().to_owned()).unwrap();
+        let mut states = Vec::new();
+        for count in [0, 1, 260] {
+            for i in 0..count { std::fs::write(dir.path().join(format!("other{i}")), b"x").unwrap(); }
+            window.reveal(Reveal { directory: dir.path().to_owned(), file: Some("missing".into()) });
+            pump_until(&mut window, |w| !w.control(w.listing).unwrap().loading);
+            let list = window.control(window.listing).unwrap();
+            states.push((list.entries.len(), list.selected, window.control(window.page_label).unwrap().caption().to_owned()));
+        }
+        window.refresh();
+        pump_until(&mut window, |w| !w.control(w.listing).unwrap().loading);
+        let selected = window.control(window.listing).unwrap().selected;
+        let message = window.control(window.page_label).unwrap().caption().to_owned();
+        window.shutdown();
+        app.run();
+        drop(lock);
+        for ((len, selected, message), count) in states.into_iter().zip([0, 1, 260]) {
+            assert_eq!((len, selected), (count, None));
+            assert!(message.contains("no longer listed"), "{message:?}");
+        }
+        assert_eq!(selected, Some(0));
+        assert!(message.is_empty());
+    }
+
+    #[test]
+    fn disk_usage_reveal_selects_exact_bytes_across_batches_and_preserves_browser_filters() {
+        use std::os::unix::ffi::OsStrExt;
+        let lock = UI_LOCK.lock().unwrap();
+        let dir = TestDir::new();
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        for i in 0..260 { std::fs::create_dir(folder.join(format!("visible{i}"))).unwrap(); }
+        let name = std::ffi::OsStr::from_bytes(b".opaque\xff");
+        std::fs::write(folder.join(name), b"data").unwrap();
+        std::fs::write(folder.join(".visible"), b"other").unwrap();
+        let store = dir.path().join("state/browser.toml");
+        let saved = files::BrowserState { location: Some(dir.path().to_owned()), filter: "visible".into(), ..Default::default() };
+        files::save_state(&store, &saved).unwrap();
+        let app = App::debug(80,24,"Paint.Enable(false)").build().unwrap();
+        let mut window = BrowserWindow::with_state(dir.path().to_owned(), Some(store), true,None).unwrap();
+        window.reveal(Reveal { directory: folder.clone(), file: Some(name.to_owned()) });
+        let handle = window.listing;
+        pump_until(&mut window, |w| w.state_ready && !w.control(handle).unwrap().loading);
+        let list = window.control(handle).unwrap();
+        let selected = list.selected_entry().map(|e| e.path);
+        let count = list.entries.len();
+        window.refresh();
+        pump_until(&mut window, |w| !w.control(handle).unwrap().loading);
+        let refreshed = window.control(handle).unwrap().entries.len();
+        window.shutdown();
+        app.run();
+        drop(lock);
+        assert_eq!(selected, Some(folder.join(name)));
+        assert_eq!((count, refreshed), (261,260));
+        assert!(!window.hidden);
+        assert_eq!(window.saved.filter, "visible");
+    }
+
     #[test]
     fn terminal_targets_menu_kinds_navigation_and_close_invalidate_pending_actions() {
         let _lock = UI_LOCK.lock().unwrap();

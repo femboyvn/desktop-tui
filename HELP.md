@@ -13,7 +13,7 @@ Hover another category to switch an opened submenu without clicking.
 System, Utility, User, and Games are always present; extra categories
 follow alphabetically. Empty categories show No apps yet.
 
-File Browser, File Transfer, AI Chat, Terminal (sh), System Performance (btm / bottom),
+File Browser, Disk Usage, File Transfer, AI Chat, Terminal (sh), System Performance (btm / bottom),
 Image Viewer, PDF Reader, Text editor (nano), Web Browser (Carboxyl), native Music Player, ASCII Paint, Kanban, Desktop Clock, Calendar, and the games
 Snake, 2048, and Minesweeper are
 available with an empty shortcut folder. External tools must be installed separately.
@@ -337,6 +337,37 @@ A hidden or locked window keeps copying until it needs an answer. Return to
 the window for the prompt. F1 shows the complete status. Ctrl+R refreshes the active folder.
 Restoring a workspace opens File Transfer disconnected.
 
+## Disk Usage
+
+Application > System > Disk Usage scans your home directory in the
+background. Use Ctrl+O or Open to enter an absolute or relative folder path.
+Tab moves to quick choices from the current scan. Enter starts a new scan.
+You can also right-click a folder or blank space in File Browser and choose
+Analyze disk usage. Restoring a saved workspace rescans the last folder.
+
+Bigger tiles represent more bytes. Colors go from green through gold to red.
+Folders have a title strip and an entry count. Files have an inset border.
+The list shows the same contents in size order, including zero-byte files.
+Double-click Others to find small entries in the list.
+
+Tab changes the active view. Both views fit at 90×12 window cells or larger.
+Below 40×10 only the compact list appears.
+
+Use the arrows or click to select. J/K step through the list in size order.
+Enter or double-click opens a folder. Backspace or the Up button returns
+to the parent. Click a path component to jump to that folder.
+A switches between allocated space and apparent file lengths.
+I shows the full path, exact byte counts and scan details.
+R rescans. Escape cancels a scan. Q closes the window.
+B opens the selected folder or reveals a file in File Browser, even when
+filtered or hidden. Make any changes there, then rescan in Disk Usage.
+
+Totals count regular files, including hidden files. Nested symbolic links,
+special files and other filesystems are skipped. Hard links share one size
+and extra names show zero bytes. Allocated space excludes directory metadata.
+Unreadable entries and the limits of 1,000,000 entries and 128 folder levels
+can leave totals incomplete. Look for Incomplete or a ! beside a folder.
+
 ## File Browser
 
 Application > System > File Browser remembers the last successful folder;
@@ -353,9 +384,9 @@ reads leave the previous listing usable.
 
 Right-click selects without opening. Shift+F10 opens the selected entry's
 menu; Escape dismisses it. Regular files offer Open, Open with, and
-Open in terminal. Folders offer Open and Open in terminal. Special
+Open in terminal. Folders offer Open, Open in terminal and Analyze disk usage. Special
 entries offer a terminal at their parent. Right-click blank space for
-Open terminal here in the current folder. All menus offer Refresh,
+Open terminal here or Analyze disk usage in the current folder. All menus offer Refresh,
 Hidden, Grid, and Details.
 
 File information in an entry's menu, or Alt+Enter on the selected entry,
